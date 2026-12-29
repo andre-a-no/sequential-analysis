@@ -10,6 +10,7 @@ no asynchronous interface and no internal locking.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncIterable, Iterable, Sequence
 
 from .core import Observation, envelope_problem, snapshot_observation
@@ -57,8 +58,8 @@ async def run_async(
     `overflow="drop"` discards observations when the queue is full; that
     changes the observation history, so drops are counted on the run
     (``counters["dropped_by_runtime"]``) and recorded in its checkpoint.
-    A dropped sequence number counts as consumed: later observations are
-    not held up behind it, and a restored run does not receive it.
+    A dropped sequence number counts as consumed unless another copy is
+    queued. That copy goes through the run's usual duplicate policy.
     """
     if overflow not in ("block", "drop"):
         raise ValueError("overflow must be 'block' or 'drop'")
@@ -74,20 +75,25 @@ async def run_async(
     if stop_on_terminal and run.terminal:  # pull nothing for a run that has already stopped
         return 0
     queue: asyncio.Queue = asyncio.Queue(maxsize)
+    # A dropped duplicate must not advance delivery past a queued observation.
+    # Only the drop policy needs these counts, one entry per queued source/seq.
+    queued: Counter[tuple[str, int]] = Counter()
 
     async def pump(producer: AsyncIterable[Observation]) -> None:
         async for obs in producer:
             # The producer may reuse its buffer as soon as we ask for the next item.
-            obs = snapshot_observation(obs)
             if overflow == "block":
-                await queue.put(obs)
+                await queue.put((snapshot_observation(obs), None))
+                continue
+            key = (obs.source, obs.seq) if envelope_problem(obs) is None and obs.seq is not None else None
+            if queue.full():
+                run.counters["dropped_by_runtime"] += 1
+                if key is not None and key not in queued:
+                    run.delivery.skip(obs)
             else:
-                try:
-                    queue.put_nowait(obs)
-                except asyncio.QueueFull:
-                    run.counters["dropped_by_runtime"] += 1
-                    if envelope_problem(obs) is None:
-                        run.delivery.skip(obs)  # its sequence number is spent: no gap, no redelivery
+                queue.put_nowait((snapshot_observation(obs), key))
+                if key is not None:
+                    queued[key] += 1
 
     async def feed() -> None:
         tasks = [asyncio.ensure_future(pump(p)) for p in producers]
@@ -113,7 +119,12 @@ async def run_async(
                 break
             if isinstance(item, _Failure):
                 raise item.error
-            run.offer(item)
+            obs, key = item
+            if key is not None:
+                queued[key] -= 1
+                if not queued[key]:
+                    del queued[key]
+            run.offer(obs)
             consumed += 1
             if stop_on_terminal and run.terminal:
                 break

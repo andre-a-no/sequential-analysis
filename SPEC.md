@@ -404,7 +404,7 @@ In the TypeScript executor, 34 of the 108 cases agree bit for bit. The
 others differ in the last bits only: by at most 5e-14 relative, except
 in thirteen cases. Every such difference was traced to `Math.log`, `log1p`,
 `exp`, `expm1` or `cos` rounding differently from the C library. In
-six of the seven a small value is a difference of much larger terms,
+some cases a small value is a difference of much larger terms,
 so a last-bit difference in those terms is large relative to it: in
 `quantile_test` (1.6e-13) a log-evidence near zero is a difference of
 log-gamma terms of a few hundred; in `anytime_logrank_test_grow`

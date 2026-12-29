@@ -257,6 +257,37 @@ class AsyncRuntime(unittest.TestCase):
         self.assertEqual(run.t, 4)
         self.assertEqual(run.counters["dropped_by_runtime"], 96)
 
+    def test_dropping_a_duplicate_does_not_skip_the_queued_original(self):
+        async def burst():
+            yield Observation("x", 1.0, seq=0)
+            yield Observation("x", 2.0, seq=0)
+
+        log = ObservationLog()
+        run = Run(EMA(0.5), log=log)
+        consumed = asyncio.run(run_async(run, [burst()], maxsize=1, overflow="drop"))
+        self.assertEqual((consumed, run.t, run.counters["dropped_by_runtime"]), (1, 1, 1))
+        self.assertEqual([(obs.seq, obs.value) for obs in log], [(0, 1.0)])
+        self.assertEqual(run.delivery.state(), {"next": {"x": 1}, "ahead": {}, "duplicates": 0})
+
+    def test_drops_respect_the_source_and_the_duplicate_policy(self):
+        async def burst():
+            yield Observation("x", 1.0, source="a", seq=0)
+            yield Observation("x", 2.0, source="a", seq=0)
+            yield Observation("x", 3.0, source="a", seq=0)  # dropped copy of a queued observation
+            yield Observation("x", 4.0, source="b", seq=0)  # same number, different source
+            yield Observation("x", 5.0, source="a", seq=1)  # same source, different number
+
+        for dedup, expected in ((True, [1.0]), (False, [1.0, 2.0])):
+            with self.subTest(dedup=dedup):
+                log = ObservationLog()
+                run = Run(EMA(0.5), delivery=Delivery("arrival", dedup=dedup), log=log)
+                consumed = asyncio.run(run_async(run, [burst()], maxsize=2, overflow="drop"))
+                self.assertEqual((consumed, run.counters["dropped_by_runtime"]), (2, 3))
+                self.assertEqual([obs.value for obs in log], expected)
+                self.assertEqual(run.delivery.duplicates, int(dedup))
+                self.assertEqual(run.delivery.positions(), {"a": 2, "b": 1})
+                self.assertEqual(run.delivery.state()["ahead"], {})
+
     def test_stops_acquisition_after_a_decision(self):
         run = Run(SPRT(Gaussian(1.0), 0.0, 1.0))
         consumed = asyncio.run(run_async(run, [as_async(from_values("x", [1.0] * 10_000))]))
