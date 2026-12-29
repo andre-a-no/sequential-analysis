@@ -1,0 +1,2 @@
+last 0.25 TwoSPRT and PlanTest: TwoSPRTState(n=96, l0=3.0, c0=0.0, l1=3.0, c1=0.0, decision='accept_h0') PlanState(n=96, total=24.0, comp=0.0, decision='accept_h0')
+last 0.250000000000001 TwoSPRT and PlanTest: TwoSPRTState(n=96, l0=3.0000000000000004, c0=-1.942890293094024e-16, l1=2.9999999999999996, c1=1.942890293094024e-16, decision='reject_h0') PlanState(n=96, total=24.0, comp=9.992007221626409e-16, decision='accept_h0')

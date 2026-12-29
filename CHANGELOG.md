@@ -8,6 +8,18 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 
 ## Unreleased
 
+### Fixed: observation ownership and paired simulation
+- Snapshot nested JSON values before buffering in Python and TypeScript
+  and before asynchronous queueing in Python. Reading an in-memory Python
+  log returns fresh values. Reusing an adapter buffer or editing a read
+  record can no longer change a later decision through that alias.
+- Dropping a duplicate on a full asynchronous queue no longer suppresses
+  the observation already waiting in that queue. Preserve TypeScript
+  observation getters and flag sparse arrays as unrecordable.
+- The Gaussian comparison in example 04 now calibrates by integration and
+  pairs paths by parameter and replication. Example 10 exercises recovery,
+  redelivery and buffer reuse. See [results](paper/recovery/README.md).
+
 ### Added: volatility
 - `GARCH`: the GARCH(1,1) filter, with an optional leverage term (GJR),
   normal or Student t shocks. Each step gives the predictive density,

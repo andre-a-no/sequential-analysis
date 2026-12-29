@@ -17,9 +17,9 @@ hidden Markov filters with smoothing, forecasting with fixed or
 continuously learnt parameters, several series at once (vector
 autoregression, lead-lag and Granger tests, drifting regressions for
 pairs) and streams of events (Hawkes processes, event studies, an as-of
-join of news to price bars), and volatility (GARCH). Every procedure may be monitored
-after each observation and stopped at any time, and a run is checkpointed
-and resumed bit for bit, in Python or in the TypeScript executor.
+join of news to price bars), and volatility (GARCH). Runs can be inspected, checkpointed and resumed in Python or in the
+TypeScript executor for supported procedures. Valid stopping rules and
+error guarantees depend on the procedure and its assumptions.
 
 Documentation and tutorials: https://andre-a-no.github.io/sequential-analysis/
 
@@ -48,7 +48,10 @@ ordered and deduplicated (delivery), how they are acquired (a synchronous
 loop or concurrent producers), how the run survives a crash (checkpoints),
 and what is done with the results (consumers). The same procedure runs
 unchanged on a file, a live instrument or a simulator, and a resumed run
-is bit-for-bit identical to an uninterrupted one.
+can reproduce an uninterrupted one given the same statistical inputs,
+checkpoint state and numerical environment. When buffering observations,
+the runtime snapshots nested JSON values so a producer can reuse a list
+after an offer returns.
 
 The library is the reference implementation of the architecture described
 in [`paper/main.tex`](https://github.com/andre-a-no/sequential-analysis/blob/main/paper/main.tex) ([PDF](https://github.com/andre-a-no/sequential-analysis/blob/main/paper/main.pdf)). It has no dependencies beyond the
@@ -119,10 +122,12 @@ print(run.state.decision, "after", run.t, "observations")
 checkpoint = run.checkpoint()          # plain JSON: state, random state, buffers, provenance
 ```
 
-`examples/` has nine runnable scripts: offline use, paired data from
+`examples/` has ten runnable scripts: offline use, paired data from
 concurrent producers, checkpoint and resume, operating characteristics,
 feedback control, executing a precomputed plan, designing an optimal plan,
-nonparametric monitoring, and a group sequential trial.
+nonparametric monitoring, a group sequential trial, and recovery under
+different delivery orders. See the [experiment notes](paper/recovery/README.md)
+for replication commands and a correction to the historical simulation table.
 
 ## Methods
 
@@ -332,10 +337,10 @@ holds:
   on the same machine and numpy version; numpy's `exp`, `log` and sums may
   change their last bits between numpy versions and processors. The
   provenance records the numpy version, and restoring a numpy run under
-  another one logs a `numpy_version` incident: the continuation is
-  statistically the same, but may differ in the last bits from the
-  uninterrupted run. Where results must agree bit for bit across machines,
-  choose `backend="python"`.
+  another one logs a `numpy_version` incident. Differences in the last bits can
+  change a decision at a boundary. For exact replay, fix the backend,
+  platform math library, implementation and evaluation order. The
+  cross-language tests specify their own numerical tolerances.
 - **Randomness.** Randomized procedures draw from one SplitMix64 state,
   stored in the checkpoint; the numpy backend draws exactly the same
   uniforms from it, so the particle filter consumes the same random
