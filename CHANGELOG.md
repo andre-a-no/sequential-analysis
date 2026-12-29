@@ -18,7 +18,8 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
   observation getters and flag sparse arrays as unrecordable.
 - The Gaussian comparison in example 04 now calibrates by integration and
   pairs paths by parameter and replication. Example 10 exercises recovery,
-  redelivery and buffer reuse. See [results](paper/recovery/README.md).
+  redelivery and buffer reuse. See the
+  [results](https://github.com/andre-a-no/sequential-analysis/blob/419c64455154368ce29eeb99d597cfda7e48c96a/paper/recovery/README.md).
 
 ### Added: volatility
 - `GARCH`: the GARCH(1,1) filter, with an optional leverage term (GJR),
