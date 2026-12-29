@@ -71,6 +71,57 @@ test("delivery policies", () => {
   assert.deepEqual(a.state(), { next: { x: 10 }, ahead: {}, duplicates: 0 });
 });
 
+test("reusing an observation cannot change pending delivery, the log or a partial join", () => {
+  const topology = new KeyJoin(["x", "y"]);
+  const log = new ObservationLog();
+  const run = new Run(make(), { delivery: new Delivery("sequence"), topology, log });
+  const obs = { input: "x", value: { v: [5] }, key: 1, seq: 1 };
+  run.offer(obs);
+  obs.key = obs.seq = 0;
+  obs.value.v[0] = 0;
+  run.offer(obs);
+  obs.value.v[0] = -5;
+  assert.deepEqual([...log].map((o) => [o.seq, o.value]), [[0, { v: [0] }], [1, { v: [5] }]]);
+  assert.deepEqual(topology.state(), [[0, { x: { v: [0] } }], [1, { x: { v: [5] } }]]);
+});
+
+test("buffering preserves invalid numbers for validation at delivery", () => {
+  const run = new Run(make(), { topology: new KeyJoin(["x", "y"]), onInvalid: "raise" });
+  assert.throws(() => run.offer({ input: "x", value: { v: [NaN] }, key: 0 }), ContractViolation);
+});
+
+test("delivery snapshots adapter getters and preserves absent fields", () => {
+  class Adapter {
+    buffer = [5];
+    get input() { return "x"; }
+    get source() { return "sensor"; }
+    get seq() { return 1; }
+    get key() { return "a"; }
+    get time() { return 0; }
+    get value() { return this.buffer; }
+  }
+  const d = new Delivery("sequence");
+  const obs = new Adapter();
+  assert.deepEqual(d.push(obs), []);
+  obs.buffer[0] = -5;
+  const first = { input: "x", source: "sensor", seq: 0, value: 0 };
+  assert.deepEqual(d.push(first), [first, { input: "x", source: "sensor", seq: 1, key: "a", time: 0, value: [5] }]);
+  assert.deepEqual(new Delivery().push({ input: "x", value: 0 }), [{ input: "x", value: 0 }]);
+});
+
+test("sparse arrays are invalid and leave a replayable log marker", () => {
+  const v = [1, 2, 3];
+  delete v[1];
+  const obs = { input: "x", value: { v }, key: 0 };
+  const log = new ObservationLog();
+  const run = new Run(make(), { topology: new KeyJoin(["x", "y"]), onInvalid: "raise", log });
+  assert.throws(() => run.offer(obs), ContractViolation);
+  log.append(obs); // also exercise the log directly, without a delivery snapshot
+  const records = [...log];
+  assert.equal(records.length, 2);
+  for (const record of records) assert.ok(Object.hasOwn(record.value as object, "$unrecordable"));
+});
+
 test("topologies", () => {
   const k = new KeyJoin(["arm", "y"]);
   assert.deepEqual(k.push({ input: "y", value: 1, key: "u1" }), []);

@@ -4,7 +4,7 @@
 // Delivery: per-source ordering and deduplication by sequence number (SPEC.md, "Delivery").
 import type { Json } from "./canonical.js";
 import { OrderingError } from "./errors.js";
-import { complete, type Observation } from "./observation.js";
+import { complete, type Observation, snapshotObservation } from "./observation.js";
 
 export type Policy = "arrival" | "sequence" | "strict";
 const POLICIES: Policy[] = ["arrival", "sequence", "strict"];
@@ -108,6 +108,7 @@ export class Delivery {
 
   /** Accept one arriving observation; return those now deliverable, in order. */
   push(obs: Observation): Observation[] {
+    obs = snapshotObservation(obs);
     const o = complete(obs);
     if (o.seq === null) {
       if (this.policy !== "arrival") throw new OrderingError(`policy '${this.policy}' needs sequence numbers (source '${o.source}')`);

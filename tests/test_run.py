@@ -33,6 +33,7 @@ from sequential_analysis import (
 from sequential_analysis.procedures import (
     CUSUM,
     EMA,
+    REJECT_H0,
     SPRT,
     BootstrapParticleFilter,
     Gaussian,
@@ -569,6 +570,67 @@ class SecondReviewRegressions(unittest.TestCase):
         checkpoint = run.checkpoint()
         value[0] = 99.0  # the caller reuses its buffer
         Run.restore(MeanDifference(), checkpoint, topology=PositionalPair(("a", "b")), log=log)
+
+
+class ObservationOwnership(unittest.TestCase):
+    def test_buffer_reuse_preserves_the_live_restored_and_replayed_decision(self):
+        def procedure():
+            return SPRT(Gaussian(1.0), 0.0, 1.0)
+
+        def topology():
+            return PositionalPair(("a", "b")).map(lambda row: {"x": row["a"]["v"][0] - row["b"]}, "delta")
+
+        log = ObservationLog()
+        live = Run(procedure(), topology=topology(), log=log)
+        buffer = {"v": [5.0]}
+        live.offer(Observation("a", buffer, seq=0))
+        checkpoint = live.checkpoint()
+        buffer["v"][0] = -5.0  # would reverse the decision if read when b arrives
+        partner = Observation("b", 0.0, seq=0)
+        live.offer(partner)
+
+        restored = Run.restore(procedure(), checkpoint, topology=topology(), log=None)
+        restored.start()
+        restored.offer(partner)
+        replayed = Run(procedure(), topology=topology())
+        run_sync(replayed, log)
+        self.assertEqual((live.state.decision, live.state.llr), (REJECT_H0, 4.5))
+        for run in (restored, replayed):
+            self.assertEqual(run.state, live.state)
+            self.assertEqual(run.history_digest, live.history_digest)
+
+    def test_sequence_gap_preserves_the_value_until_logging(self):
+        log = ObservationLog()
+        run = Run(EMA(0.5), delivery=Delivery("sequence"), topology=KeyJoin(("x", "y")), log=log)
+        buffer = [1.0]
+        run.offer(Observation("x", buffer, key=1, seq=1))
+        buffer[0] = 0.0
+        run.offer(Observation("x", buffer, key=0, seq=0))
+        self.assertEqual([obs.value for obs in log], [[0.0], [1.0]])
+
+    def test_a_log_reader_cannot_change_a_later_replay(self):
+        log = ObservationLog()
+        log.append(Observation("x", {"v": [5.0]}, seq=0))
+        next(iter(log)).value["v"][0] = -5.0
+        self.assertEqual(next(replay(log)).value, {"v": [5.0]})
+
+    def test_async_queue_captures_each_yield(self):
+        async def producer():
+            buffer = [0.0]
+            for i in range(3):
+                buffer[0] = float(i)
+                yield Observation("x", buffer, key=i, seq=i)
+
+        for overflow in ("block", "drop"):
+            log = ObservationLog()
+            run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), log=log)
+            asyncio.run(run_async(run, [producer()], overflow=overflow))
+            self.assertEqual([obs.value for obs in log], [[0.0], [1.0], [2.0]])
+
+    def test_buffering_does_not_convert_a_tuple_into_a_valid_array(self):
+        run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), on_invalid="raise")
+        with self.assertRaises(ContractViolation):
+            run.offer(Observation("x", {"v": (1.0,)}, key=0))
 
 
 class ThirdReviewRegressions(unittest.TestCase):

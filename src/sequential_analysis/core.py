@@ -69,6 +69,23 @@ class Observation:
         return cls(d["input"], d["value"], d.get("source", ""), d.get("seq"), d.get("key"), d.get("time"))
 
 
+def _snapshot_value(value: Any) -> Any:
+    # Copy only the containers in the observation format. Serializing here
+    # could turn an invalid value (e.g. a tuple) into a valid one.
+    if type(value) is list:
+        return [_snapshot_value(item) for item in value]
+    if type(value) is dict:
+        return {key: _snapshot_value(item) for key, item in value.items()}
+    return value
+
+
+def snapshot_observation(obs: Observation) -> Observation:
+    """Detach mutable values before buffering, leaving validation to the run."""
+    if not isinstance(obs, Observation) or type(obs.value) not in (list, dict):
+        return obs
+    return Observation(obs.input, _snapshot_value(obs.value), obs.source, obs.seq, obs.key, obs.time)
+
+
 def _encode(value: Any) -> Any:
     """Dataclass instances become dicts; anything else is taken to be JSON already."""
     if is_dataclass(value) and not isinstance(value, type):

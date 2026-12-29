@@ -14,6 +14,26 @@ export interface Observation {
   time?: number | null;
 }
 
+/** Keep invalid leaves such as NaN intact for validation at delivery. */
+function snapshotValue(value: Json): Json {
+  if (Array.isArray(value)) return Array.from(value, snapshotValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, snapshotValue(v)]));
+  }
+  return value;
+}
+
+/** Detach the envelope and nested values before buffering. */
+export function snapshotObservation(obs: Observation): Observation {
+  // Adapters may expose fields through prototype getters. Keep absent fields absent.
+  const copy: Observation = { input: obs.input, value: snapshotValue(obs.value) };
+  if ("source" in obs) copy.source = obs.source;
+  if ("seq" in obs) copy.seq = obs.seq;
+  if ("key" in obs) copy.key = obs.key;
+  if ("time" in obs) copy.time = obs.time;
+  return copy;
+}
+
 /** The observation with its defaults filled in, in the JSON form of the observation log. */
 export function complete(obs: Observation): Required<Observation> {
   return {
@@ -45,7 +65,11 @@ function plainValue(v: unknown): boolean {
   if (typeof v === "number") return Number.isFinite(v) && (!Number.isInteger(v) || Math.abs(v) <= MAX_EXACT);
   if (typeof v === "string") return isText(v);
   if (v === null || typeof v === "boolean") return true;
-  if (Array.isArray(v)) return v.every(plainValue);
+  if (Array.isArray(v)) {
+    // Array.every skips holes, which would produce invalid JSON in the log.
+    for (const item of v) if (!plainValue(item)) return false;
+    return true;
+  }
   if (typeof v === "object") return !(UNRECORDABLE in (v as object)) && Object.entries(v as object).every(([k, x]) => isText(k) && plainValue(x));
   return false;
 }

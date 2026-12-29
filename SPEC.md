@@ -61,6 +61,13 @@ An observation is what an adapter delivers.
 
 * **`source`** defaults to `input` when it is absent or empty.
 
+The runtime takes a snapshot of each observation, including nested
+arrays and objects, before buffering it. An adapter may reuse its
+buffer after `offer` returns, or when an asynchronous producer resumes
+after yielding the observation. The adapter must keep the observation
+stable during the handoff. Delivery, logging and topology all use the
+captured value.
+
 An observation that delivery cannot handle is invalid input (section 6)
 and is never delivered. That is the case when:
 

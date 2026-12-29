@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterable, Iterable, Sequence
 
-from .core import Observation, envelope_problem
+from .core import Observation, envelope_problem, snapshot_observation
 from .run import Run, RunStatus
 
 _END = object()
@@ -77,6 +77,8 @@ async def run_async(
 
     async def pump(producer: AsyncIterable[Observation]) -> None:
         async for obs in producer:
+            # The producer may reuse its buffer as soon as we ask for the next item.
+            obs = snapshot_observation(obs)
             if overflow == "block":
                 await queue.put(obs)
             else:

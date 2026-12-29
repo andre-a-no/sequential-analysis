@@ -25,7 +25,7 @@ that `skip_to` filters before they reach delivery are not counted again.
 """
 from __future__ import annotations
 
-from .core import Observation
+from .core import Observation, snapshot_observation
 from .errors import OrderingError
 
 POLICIES = ("arrival", "sequence", "strict")
@@ -135,6 +135,7 @@ class Delivery:
 
     def push(self, obs: Observation) -> list[Observation]:
         """Accept one arriving observation; return those now deliverable, in order."""
+        obs = snapshot_observation(obs)
         if obs.seq is None:
             if self.policy != "arrival":
                 raise OrderingError(f"policy {self.policy!r} needs sequence numbers (source {obs.source!r})")

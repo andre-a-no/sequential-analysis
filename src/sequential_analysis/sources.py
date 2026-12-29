@@ -191,7 +191,6 @@ class ObservationLog:
     def __init__(self, path: str | os.PathLike[str] | None = None, *, sync: str = "flush"):
         self.path = None if path is None else os.path.abspath(os.fspath(path))
         self._file = None if self.path is None else AppendFile(self.path, sync)
-        self._items: list[Observation] = []
         self._memory: list[bytes] = []  # the lines of an in-memory log, as they were chained
         self._position: dict | None = None  # computed lazily for an existing file
 
@@ -254,7 +253,7 @@ class ObservationLog:
 
     def is_empty(self) -> bool:
         if self.path is None:
-            return not self._items
+            return not self._memory
         return not os.path.exists(self.path) or os.path.getsize(self.path) == 0
 
     @property
@@ -300,7 +299,6 @@ class ObservationLog:
         discarded = self.verify(state)
         count, offset, digest = int(state["count"]), int(state["offset"]), state["digest"]
         if self.path is None:
-            del self._items[count:]
             del self._memory[count:]
         elif os.path.exists(self.path) and os.path.getsize(self.path) > offset:
             self.close()
@@ -316,8 +314,6 @@ class ObservationLog:
         position = self._scan()
         line = self._line(obs)
         if self._file is None:
-            # keep what was recorded, not the caller's object, which may change later
-            self._items.append(Observation.from_json(json.loads(line)))
             self._memory.append(line)
         else:
             self._file.write(line)
@@ -327,7 +323,9 @@ class ObservationLog:
 
     def __iter__(self) -> Iterator[Observation]:
         if self.path is None:
-            yield from list(self._items)
+            # Each reader gets fresh values decoded from the bytes covered by the digest.
+            for record in list(self._memory):
+                yield Observation.from_json(json.loads(record))
         else:
             with open(self.path, encoding="utf-8") as f:
                 for line in f:
