@@ -2,12 +2,17 @@
 // Copyright (C) 2026 Novikov Laboratories LLC (Kazan, Tatarstan, Russian Federation)
 // Commercial licenses for use outside the AGPL: see COMMERCIAL.md
 // Delivery: per-source ordering and deduplication by sequence number (SPEC.md, "Delivery").
-import type { Json } from "./canonical.js";
+import { exactInt, type Json } from "./canonical.js";
 import { OrderingError } from "./errors.js";
-import { complete, type Observation, snapshotObservation } from "./observation.js";
+import { complete, isSequenceNumber, type Observation, snapshotObservation } from "./observation.js";
 
 export type Policy = "arrival" | "sequence" | "strict";
 const POLICIES: Policy[] = ["arrival", "sequence", "strict"];
+
+function checkedSeq(n: unknown): number {
+  if (!isSequenceNumber(n)) throw new RangeError(`sequence number ${n} must be an integer in [-2**53, 2**53)`);
+  return n;
+}
 
 export class Delivery {
   duplicates = 0;
@@ -22,7 +27,7 @@ export class Delivery {
     readonly start = 0,
   ) {
     if (!POLICIES.includes(policy)) throw new Error(`unknown delivery policy ${policy}`);
-    if (!Number.isInteger(start) || Math.abs(start) > 2 ** 53) throw new Error("start must be an integer within 2**53");
+    if (!exactInt(start)) throw new Error("start must be an integer within 2**53");
   }
 
   spec(): Json {
@@ -70,6 +75,7 @@ export class Delivery {
   /** Declare that sequence numbers first..stop-1 of a source do not exist (arrival policy only). */
   skipRange(source: string, first: number, stop: number): void {
     if (this.policy !== "arrival") throw new OrderingError(`policy '${this.policy}' cannot pass over sequence numbers`);
+    if (!exactInt(first) || !exactInt(stop)) throw new RangeError("first and stop must be integers within 2**53");
     if (stop <= first) return;
     const nxt = this.position(source);
     if (stop <= nxt) return;
@@ -88,7 +94,9 @@ export class Delivery {
   skip(obs: Observation): void {
     if (this.policy !== "arrival") throw new OrderingError(`policy '${this.policy}' cannot pass over sequence numbers`);
     const o = complete(obs);
-    if (o.seq === null || this.delivered(o)) return;
+    if (o.seq === null) return;
+    checkedSeq(o.seq);
+    if (this.delivered(o)) return;
     const nxt = this.position(o.source);
     if (o.seq === nxt) this.next.set(o.source, this.settle(o.source, nxt + 1));
     else this.aheadOf(o.source).add(o.seq);
@@ -114,7 +122,7 @@ export class Delivery {
       if (this.policy !== "arrival") throw new OrderingError(`policy '${this.policy}' needs sequence numbers (source '${o.source}')`);
       return [obs];
     }
-    const src = o.source, seq = o.seq;
+    const src = o.source, seq = checkedSeq(o.seq);
     let nxt = this.position(src);
     if (this.policy === "arrival") {
       const ahead = this.aheadOf(src);
@@ -159,11 +167,13 @@ export class Delivery {
   restore(state: Json): void {
     const s = state as { next: Record<string, unknown>; ahead?: Record<string, unknown[]>; duplicates?: unknown };
     const position = (n: unknown): number => {
-      if (typeof n !== "number" || !Number.isInteger(n)) throw new Error(`sequence position ${JSON.stringify(n)} is not an integer`);
+      if (!exactInt(n)) throw new Error(`sequence position ${JSON.stringify(n)} must be an integer within 2**53`);
       return n;
     };
-    this.next = new Map(Object.entries(s.next).map(([k, v]) => [k, position(v)]));
-    this.ahead = new Map(Object.entries(s.ahead ?? {}).map(([k, v]) => [k, new Set(v.map(position))]));
+    const next = new Map(Object.entries(s.next).map(([k, v]) => [k, position(v)]));
+    const ahead = new Map(Object.entries(s.ahead ?? {}).map(([k, v]) => [k, new Set(v.map(checkedSeq))]));
+    this.next = next;
+    this.ahead = ahead;
     this.pendingBySource = new Map();
     this.gaps = new Map();
     this.duplicates = position(s.duplicates ?? 0);

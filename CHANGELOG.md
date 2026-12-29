@@ -16,6 +16,17 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 - Dropping a duplicate on a full asynchronous queue no longer suppresses
   the observation already waiting in that queue. Preserve TypeScript
   observation getters and flag sparse arrays as unrecordable.
+- Capture and restore nested Python objects in UTF-16 key order. Select
+  fields by name in custom transforms. Older logs cannot recover the
+  original insertion order. Use arrays when order matters.
+- Use finite binary64 measurements consistently across Python and
+  TypeScript, including floats above 2^53. Keep integer identifiers and
+  counts in their exact range. Document replay across sequence gaps.
+- Reserve 2^53 for a sequence position. The largest event number is
+  2^53 - 1 so that its successor can be stored. Checkpoints with larger
+  numbers in the delivery ahead set are incompatible.
+- Detach TypeScript state from a supplied checkpoint and check cumulative
+  event counts in RateRatioTest before addition.
 - The Gaussian comparison in example 04 now calibrates by integration and
   pairs paths by parameter and replication. Example 10 exercises recovery,
   redelivery and buffer reuse. See the

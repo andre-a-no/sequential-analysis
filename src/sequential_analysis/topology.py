@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .core import Observation
+from .core import Observation, _exact_int, _snapshot_value
 from .errors import ContractViolation, OrderingError
 from .numerics import portable_exp2
 from .transforms import Difference, identity_of
@@ -54,6 +54,9 @@ class Topology(ABC):
 
         `fn` should be a `Transform`, whose name, version and configuration
         are recorded; a plain function needs a `name`, and only that is.
+        Select object fields by name. Python runs sort keys in observation
+        values by UTF-16 code units, but other executors can enumerate them
+        differently. Use arrays when the order carries meaning.
         """
         return Mapped(self, fn, name)
 
@@ -103,7 +106,8 @@ class PositionalPair(_Buffered):
         return {n: list(q) for n, q in self._queues.items()}
 
     def restore(self, state: Any) -> None:
-        self._queues = {n: deque(state[n]) for n in self.inputs}
+        # A JSON reader may have changed the order of object fields in buffered values.
+        self._queues = {n: deque(_snapshot_value(v) for v in state[n]) for n in self.inputs}
 
 
 class KeyJoin(_Buffered):
@@ -118,7 +122,7 @@ class KeyJoin(_Buffered):
 
     def push(self, obs: Observation) -> list[dict]:
         self._check(obs)
-        if type(obs.key) not in (str, int):
+        if type(obs.key) is not str and not _exact_int(obs.key):
             raise ContractViolation(
                 f"key join needs a str or int key on every observation, got {type(obs.key).__name__} {obs.key!r}; "
                 f"keys are stored in checkpoints as JSON, so build a composite key as a string in the adapter, "
@@ -137,7 +141,12 @@ class KeyJoin(_Buffered):
         return [[k, dict(row)] for k, row in self._partial.items()]
 
     def restore(self, state: Any) -> None:
-        self._partial = {k: dict(row) for k, row in state}
+        partial = {}
+        for key, row in state:
+            if type(key) is not str and not _exact_int(key):
+                raise ValueError("join key must be a string or an integer within 2**53")
+            partial[key] = {n: _snapshot_value(v) for n, v in row.items()}
+        self._partial = partial
 
 
 class TimeAlign(_Buffered):
@@ -199,7 +208,7 @@ class TimeAlign(_Buffered):
         }
 
     def restore(self, state: Any) -> None:
-        self._queues = {n: deque(tuple(item) for item in state["queues"][n]) for n in self.inputs}
+        self._queues = {n: deque((t, _snapshot_value(v)) for t, v in state["queues"][n]) for n in self.inputs}
         self._last = {n: state["last"][n] for n in self.inputs}
         self.unmatched = int(state["unmatched"])
 

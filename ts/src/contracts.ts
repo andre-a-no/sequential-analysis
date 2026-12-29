@@ -2,11 +2,10 @@
 // Copyright (C) 2026 Novikov Laboratories LLC (Kazan, Tatarstan, Russian Federation)
 // Commercial licenses for use outside the AGPL: see COMMERCIAL.md
 // Input contracts and the validation of a statistical input.
-import type { Json } from "./canonical.js";
+import { exactInt, type Json } from "./canonical.js";
 import { ContractViolation } from "./errors.js";
 
 export type Kind = "real" | "integer" | "binary";
-const MAX_EXACT = 2 ** 53;
 
 export class InputContract {
   constructor(
@@ -24,10 +23,9 @@ export class InputContract {
 
   private checkScalar(v: unknown): void {
     if (typeof v !== "number") throw new ContractViolation(`input '${this.name}': expected a number, got ${JSON.stringify(v)}`);
-    if (Number.isInteger(v) && Math.abs(v) > MAX_EXACT)
-      throw new ContractViolation(`input '${this.name}': integer ${v} exceeds 2**53`);
     if (!Number.isFinite(v)) throw new ContractViolation(`input '${this.name}': non-finite value ${v}`);
-    if (this.kind === "integer" && !Number.isInteger(v)) throw new ContractViolation(`input '${this.name}': expected an integer, got ${v}`);
+    if (this.kind === "integer" && !exactInt(v))
+      throw new ContractViolation(`input '${this.name}': expected an integer within 2**53, got ${v}`);
     if (this.kind === "binary" && v !== 0 && v !== 1) throw new ContractViolation(`input '${this.name}': expected 0 or 1, got ${v}`);
     if (this.lower !== null && v < this.lower) throw new ContractViolation(`input '${this.name}': ${v} is below ${this.lower}`);
     if (this.upper !== null && v > this.upper) throw new ContractViolation(`input '${this.name}': ${v} is above ${this.upper}`);

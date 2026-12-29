@@ -75,3 +75,28 @@ It uses a different implementation of quadrature, normal tails and root
 finding. The reported SE is the predicted sampling error for a hypothetical
 mean of 20,000 independent paths. The optional fixed-horizon optimization
 is a numerical comparison at a separate target error of 0.05.
+
+## Decision and replay controls
+
+Run from the root of this checkout. The first two controls require only
+Python. The last two also require the compiled TypeScript executor.
+
+```sh
+PYTHONPATH=src python -S paper/recovery/key_order.py
+PYTHONPATH=src python -S paper/recovery/representation.py
+(cd ts && npm ci && npm run build)
+PYTHONPATH=src python -S paper/recovery/transfer_checks.py
+PYTHONPATH=src python -S paper/recovery/number_domain.py
+```
+
+Compare the output with `controls.txt`. The two-key example checks all six
+interleavings. For objects, select the field by name even when the order is
+stable. A first-field transform reads `a` in the sorted object, whereas the
+intended reading is `z`. For sequence delivery, repeating all readings in
+a different order across sources can reverse a decision. See the example
+in `sources.skip_to` for replay from a retained stream of incoming offers.
+
+The transfers cover two stopping directions, two sequence gaps, and a
+particle filter. The last script checks both sides of the binary64 integer
+boundary using floats in a real field. Do not supply an oversized integer
+identifier through a parser that can round it before validation.

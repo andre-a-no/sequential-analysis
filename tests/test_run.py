@@ -239,6 +239,52 @@ class DeliveryPolicies(unittest.TestCase):
         self.assertEqual(self.delivered(e, [5, 2, 3, 4]), [2, 4])
         self.assertEqual(e.positions(), {"x": 6})
 
+    def test_last_sequence_number_leaves_an_exact_position_for_restore(self):
+        end = 2**53
+        procedure = SPRT(Gaussian(1.0), 0.0, 1.0)
+        for policy in ("arrival", "sequence", "strict"):
+            with self.subTest(policy=policy):
+                last = Observation("x", 2.5, source="A", seq=end - 1, key=end)
+                run = Run(procedure, delivery=Delivery(policy, start=end - 1))
+                run.offer(last)
+                cp = json.loads(json.dumps(run.checkpoint()))
+                self.assertEqual(cp["delivery"]["state"]["next"], {"A": end})
+                resumed = Run.restore(procedure, cp, delivery=Delivery(policy, start=end - 1))
+                resumed.start()
+                resumed.offer(last)
+                resumed.offer(Observation("x", -5.0, source="B", seq=end - 1))
+                self.assertEqual(resumed.delivery.duplicates, 1)
+                self.assertEqual((resumed.t, resumed.state.llr, resumed.state.decision), (2, -3.5, "accept_h0"))
+
+                log = ObservationLog()
+                run = Run(procedure, delivery=Delivery(policy, start=end), log=log)
+                invalid = Observation("x", 2.5, source="A", seq=end)
+                with self.assertLogs("sequential_analysis", "WARNING"):
+                    run.offer_batch([invalid, invalid, Observation("x", -5.0, source="B", seq=end)])
+                self.assertEqual((run.t, run.counters["invalid_skipped"], run.delivery.pending()), (0, 3, 0))
+                self.assertEqual(run.checkpoint()["delivery"]["state"], {"next": {}, "ahead": {}, "duplicates": 0})
+                self.assertEqual(list(log), [])
+
+    def test_sequence_limit_in_buffers_and_skipped_ranges(self):
+        end = 2**53
+        invalid = Observation("x", 0.0, seq=end)
+        for policy in ("arrival", "sequence", "strict"):
+            d = Delivery(policy, start=end - 2)
+            with self.assertRaises(ValueError):
+                d.push(invalid)
+            self.assertEqual((d.pending(), d.positions()), (0, {}))
+            with self.assertRaises(ValueError):
+                d.restore({"next": {"x": end - 2}, "ahead": {"x": [end]}, "duplicates": 0})
+        d = Delivery(start=end - 2)
+        with self.assertRaises(ValueError):
+            d.skip(invalid)
+        with self.assertRaises(ValueError):
+            d.skip_range("x", end - 1, end + 2)
+        d.skip_range("x", end - 1, end)
+        d.skip(Observation("x", 0.0, seq=end - 2))
+        self.assertEqual(d.positions(), {"x": end})
+        self.assertEqual(self.delivered(Delivery(start=-end), [-end]), [-end])
+
 
 class AsyncRuntime(unittest.TestCase):
     def test_blocking_backpressure_loses_nothing(self):
@@ -452,6 +498,39 @@ class ReviewRegressions(unittest.TestCase):
         with self.assertLogs("sequential_analysis", "WARNING"):
             run.offer(Observation("x", 10**400, seq=0))
         self.assertEqual((run.status, run.counters["invalid_skipped"]), (RunStatus.RUNNING, 1))
+
+    def test_large_reals_and_integer_fields_have_different_domains(self):
+        for value in (1e17, -1e17, float(2**53 + 2)):
+            InputContract("x", shape=(1,)).validate([value])
+            for kind in ("integer", "binary"):
+                with self.subTest(value=value, kind=kind), self.assertRaises(ContractViolation):
+                    InputContract("x", kind).validate(value)
+        InputContract("x", "integer", shape=(2,)).validate([2**53, -(2.0**53)])
+        with self.assertRaises(ContractViolation):
+            InputContract("x").validate(2**53 + 1)  # an exact Python int cannot be silently rounded
+
+    def test_observation_json_converts_nested_reals_but_preserves_identifiers(self):
+        from sequential_analysis.canonical import canonical_json
+
+        payload = {"v": [1e17 + 16, -1e17]}
+        row = Observation("x", payload, seq=0, key=2**53, time=1e17)
+        parsed = json.loads(canonical_json(row.to_json()))
+        obs = Observation.from_json(parsed)
+        self.assertEqual(obs, row)
+        self.assertIs(type(obs.value["v"][0]), float)
+        self.assertIs(type(obs.time), float)
+        for field in ("seq", "key"):
+            obs = Observation.from_json({**parsed, field: 2**53 + 1})
+            self.assertEqual(getattr(obs, field), 2**53 + 1)
+            run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), on_invalid="raise")
+            with self.subTest(field=field), self.assertRaisesRegex(ContractViolation, "2\\*\\*53"):
+                run.offer(obs)
+        run = Run(EMA(0.5), topology=KeyJoin(("x", "y")))
+        run.offer(row)
+        cp = run.checkpoint()
+        cp["topology"]["state"][0][0] = 2**53 + 1
+        with self.assertRaises(IncompatibleCheckpoint):
+            Run.restore(EMA(0.5), cp, topology=KeyJoin(("x", "y")))
 
     def test_the_log_replays_invalid_and_integral_values_exactly(self):
         values = [1.0, float("nan"), 1e17, 2**60, float("inf"), 2.5]
