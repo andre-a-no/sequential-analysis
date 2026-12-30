@@ -8,6 +8,11 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 
 ## Unreleased
 
+### Added: portable fixed-schedule group plans
+- `sequential_analysis.plans` freezes an evaluated plan before the first
+  observation and checks it on load. Python and TypeScript use the carried
+  t thresholds for frozen mean tests. Existing unfrozen identities and
+  checkpoints keep their previous semantics.
 
 ### Fixed confidence sequences for bounded means
 - `BettingConfidenceSequence` and the interval in `BoundedABTest`

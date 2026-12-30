@@ -18,7 +18,10 @@ specified in SPEC.md:
   much larger terms, in eight; bounds found by a root search, in four;
   a quadrature, in one): V8 rounds `Math.log`, `log1p`, `exp`, `expm1` and
   `cos` differently from the C library.
-* **Decisions** never differ.
+* **Decisions** agree on these conformance vectors. Agreement within a
+  numerical tolerance alone does not imply the same boundary crossing.
+  Checkpoints of frozen group sequential t tests carry the evaluated
+  thresholds in `config.t_limits`. The executor uses them directly.
 * **Round trip.** A run checkpointed in Python, continued here and
   restored in Python again ends with the digest of the uninterrupted
   run (`tests/test_typescript.py`).

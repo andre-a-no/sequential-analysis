@@ -398,6 +398,12 @@ def cases():
                                           power=0.85)
     gs_power = group_sequential_design(0.05, [0.2, 0.4, 0.6, 0.8, 1.0], ("power", 2.0), two_sided=True)
     gs_three = group_sequential_design(0.025, [1 / 3, 2 / 3, 1.0], "obrien-fleming")
+    # Fixed-schedule execution vectors consume one evaluated design. Re-solving
+    # here changes the second bound by two ulps on AArch64. The independent
+    # design comparison lives in tests/test_group_plans.py. The monitor still
+    # spends at *observed* information fractions, as its contract requires.
+    efficacy = [4.33263364605161, 2.963131595794306, 2.359044287810816, 2.014090148322061]
+    futility = [0.08139938810312466, 0.867177207063375, 1.4702253112575834, 2.014090148322061]
     round_four = [
         ("group_sequential_monitor_futility", GroupSequentialMonitor.from_design(gs_futility, 300.0,
                                                                                  final_input="final"), None,
@@ -407,12 +413,13 @@ def cases():
         ("group_sequential_proportions", GroupSequentialProportions.from_design(gs_three, 240, analyses=[70, 170, 250]),
          None, [{"arm": 2 if rnd.random() < 0.05 else i % 2, "y": int(rnd.random() < (0.45 if i % 2 else 0.3))}
                 for i in range(260)]),
-        ("group_sequential_logrank", GroupSequentialLogRank.from_design(gs_futility, 80, alternative="less"), None,
+        ("group_sequential_logrank", GroupSequentialLogRank([20, 40, 60, 80], efficacy, futility=futility), None,
          survival_rows(260, 0.6, 40, 0.4)),
         ("group_sequential_logrank_stratified", GroupSequentialLogRank([25, 50, 75], [3.7, 2.5, 2.0], strata=3,
                                                                        two_sided=True, alternative="greater"), None,
          stratified_survival_rows(300, 1.5, 3, 45)),
-        ("group_sequential_two_means_t", GroupSequentialTwoMeans.from_design(gs_futility, 160, None), None,
+        ("group_sequential_two_means_t", GroupSequentialTwoMeans(None, [40, 80, 120, 160], efficacy,
+                                                                     futility=futility), None,
          [{"arm": 2 if rnd.random() < 0.05 else i % 2, "y": rnd.gauss(0.6 if i % 2 else 0.0, 1.5)}
           for i in range(170)]),
         ("group_sequential_two_means_known", GroupSequentialTwoMeans(1.5, [30, 60, 90], [3.5, 2.6, 2.0],
