@@ -24,6 +24,7 @@ requires matching inputs, procedure configuration and arithmetic.
 join of news to price bars), and volatility (GARCH). Runs can be inspected, checkpointed and resumed in Python or in the
 TypeScript executor for supported procedures. Valid stopping rules and
 error guarantees depend on the procedure and its assumptions.
+Bit-for-bit continuation also requires matching inputs, configuration and arithmetic.
 
 Documentation and tutorials: https://andre-a-no.github.io/sequential-analysis/
 
@@ -109,7 +110,15 @@ pip install "sequential-analysis[fast]"  # with numpy: faster optimal designs
 pip install "sequential-analysis[plot]"  # with matplotlib: plots of runs, designs and plans
 ```
 
-The package is imported as `sequential_analysis`.
+The package is imported as `sequential_analysis`. Python 3.8 users need
+a wheel. Building from a checkout or source distribution requires Python
+3.9 or later because the build backend requires `setuptools>=77`.
+
+**Upgrading to 0.5.0.** Before restoring a run, check the procedure
+version. Saved version 1 states of `BettingConfidenceSequence` and
+`BoundedABTest` require replay from the beginning under version 2.
+See [migration and compatibility](SPEC.md#compatibility-and-migration-from-package-04).
+The version in a source checkout may differ from the published package.
 
 ## A first run
 
@@ -344,6 +353,7 @@ holds:
   change a decision at a boundary. A fixed plan removes a source of
   variation in the thresholds. For bitwise reproducibility also verify
   the arithmetic of the statistic on the target systems.
+
 - **Bit for bit, and where.** With the Python backend a run depends only
   on IEEE 754 arithmetic, sums in a fixed left-to-right order, and the
   `exp`, `log` and similar functions of the platform's C library (through
@@ -358,6 +368,8 @@ holds:
   change a decision at a boundary. For exact replay, fix the backend,
   platform math library, implementation and evaluation order. The
   cross-language tests specify their own numerical tolerances.
+
+fix/freeze-group-decision-plans
 - **Randomness.** Randomized procedures draw from one SplitMix64 state,
   stored in the checkpoint; the numpy backend draws exactly the same
   uniforms from it, so the particle filter consumes the same random

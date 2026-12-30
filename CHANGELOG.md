@@ -6,7 +6,19 @@ change the checkpoint, log and cache formats, which are versioned
 separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 `.design-cache/1`).
 
-## Unreleased
+## 0.5.0 — 2026-12-30
+
+### Upgrading from 0.4
+
+- The Python and TypeScript packages move together to 0.5.0. Checkpoint,
+  log and history formats stay at 2. Two interval procedures now require
+  a fresh run from the original observations. See the migration rules in
+  section 11 of [SPEC.md](https://github.com/andre-a-no/sequential-analysis/blob/25a346256116ed816e8a8241f677c12b1452a985/SPEC.md#11-procedures-and-conformance) before resuming a saved experiment.
+- A downstream requirement of `>=0.4,<0.5` excludes this build. Test the
+  application and its storage layer together with the new procedures
+  before moving their requirements to `>=0.5,<0.6`.
+- Python 3.8 remains supported through the wheel. Source installation
+  needs Python 3.9 or later for the build dependency `setuptools>=77`.
 
 ### Added: portable fixed-schedule group plans
 - `sequential_analysis.plans` freezes an evaluated plan before the first
@@ -47,6 +59,24 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
   pairs paths by parameter and replication. Example 10 exercises recovery,
   redelivery and buffer reuse. See the
   [results](https://github.com/andre-a-no/sequential-analysis/blob/419c64455154368ce29eeb99d597cfda7e48c96a/paper/recovery/README.md).
+
+### Fixed confidence sequences for bounded means
+- `BettingConfidenceSequence` and the interval in `BoundedABTest`
+  now invert the betting rule over whole cells in Python, NumPy and
+  TypeScript. With a fixed set of midpoints, even a constant stream
+  could exclude its true mean and later return reversed endpoints.
+  The new intervals can be wider. If no cell survives or the running
+  intersection would be empty, the last interval is retained.
+- Both procedures now have version `2`. Version `1` checkpoints store
+  different wealths and cannot be resumed as version `2`. Replay the
+  original observations from the start to rebuild the state. The public
+  arguments, output fields and checkpoint format are unchanged.
+
+### Added: portable fixed-schedule group plans
+- `sequential_analysis.plans` freezes an evaluated plan before the first
+  observation and checks it on load. Python and TypeScript use the carried
+  t thresholds for frozen mean tests. Existing unfrozen identities and
+  checkpoints keep their previous semantics.
 
 ### Added: volatility
 - `GARCH`: the GARCH(1,1) filter, with an optional leverage term (GJR),

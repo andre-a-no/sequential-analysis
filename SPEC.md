@@ -2,7 +2,7 @@
 
 Version 2 of the formats (`sequential-analysis.checkpoint/2`,
 `sequential-analysis.history/2`, `sequential-analysis.log/2`), as written
-by sequential-analysis 0.4.0 and its TypeScript executor (`ts/`).
+by sequential-analysis 0.5.0 and its TypeScript executor (`ts/`).
 
 This document is what another implementation needs to continue a run
 started by this one, or to hand one back: the shape of every stored value
@@ -386,6 +386,35 @@ implementations: the executor needs only the boundaries.
 A procedure is a name, a version and a config. Its transition F is
 fixed by them. A change to F that alters any output requires a new
 version.
+
+### Compatibility and migration from package 0.4
+
+| Version | What it identifies | Rule for continuing a run |
+|---|---|---|
+| Package | The code installed by the operator | Record the build and, for development snapshots, its commit. The provenance field `sequential_analysis` identifies the package that started the run. |
+| Procedure | The transition and its state semantics | Match the name, version and complete configuration, including nested procedures. |
+| Checkpoint | The envelope `sequential-analysis.checkpoint/2` | Apply all restore checks in section 8, including state and delivery validation. |
+| Group plan | The Python interchange format `sequential-analysis.group-plan/1` | Validate the saved plan and reuse its evaluated limits. The plan carries no run state. |
+
+For a fixed group design, call `freeze_group_plan` after planning and
+`load_group_plan` before the **first** run and each continuation. Both
+functions are in `sequential_analysis.plans`. Retain the plan alongside
+the checkpoint. For existing checkpoints, reconstruct the original
+procedure with its exact identity. Converting a legacy configuration
+to a new plan can change its identity. Never round a stored boundary to
+make the identity match.
+
+`betting_confidence_sequence` and `bounded_ab_test` moved from procedure
+version `1` to `2`. Version 1 stores wealth at cell midpoints. Version 2
+uses whole cells. A reader MUST refuse a version 1 state for version 2
+even when the envelope and all arguments match. Do not edit the version
+field. To recompute under version 2, preserve the old record and start a
+separate run from the first observation. Reproduce the original statistical
+inputs, including allocation probabilities where used. Do not repeat
+external actions during replay. If those inputs are unavailable, the old
+checkpoint alone cannot produce a version 2 state.
+
+### Conformance checks
 
 The state and output encodings of each procedure are those of the
 reference implementation. `conformance/procedures.json` pins them down:
