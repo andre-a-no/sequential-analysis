@@ -8,6 +8,18 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 
 ## Unreleased
 
+### Fixed confidence sequences for bounded means
+- `BettingConfidenceSequence` and the interval in `BoundedABTest`
+  now invert the betting rule over whole cells in Python, NumPy and
+  TypeScript. With a fixed set of midpoints, even a constant stream
+  could exclude its true mean and later return reversed endpoints.
+  The new intervals can be wider. If no cell survives or the running
+  intersection would be empty, the last interval is retained.
+- Both procedures now have version `2`. Version `1` checkpoints store
+  different wealths and cannot be resumed as version `2`. Replay the
+  original observations from the start to rebuild the state. The public
+  arguments, output fields and checkpoint format are unchanged.
+
 ### Added: volatility
 - `GARCH`: the GARCH(1,1) filter, with an optional leverage term (GJR),
   normal or Student t shocks. Each step gives the predictive density,

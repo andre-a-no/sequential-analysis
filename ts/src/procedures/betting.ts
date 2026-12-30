@@ -175,9 +175,9 @@ type BettingCSState = {
 /** Confidence sequence for the mean of observations bounded in [lower, upper] (Waudby-Smith and Ramdas 2024). */
 export class BettingConfidenceSequence extends BaseProcedure {
   readonly name = "betting_confidence_sequence";
-  readonly version = "1";
+  readonly version = "2";
   readonly backend = "python";
-  private readonly points: number[];
+  private readonly edges: number[];
   private readonly logLevel: number;
   private readonly c: number;
 
@@ -186,10 +186,9 @@ export class BettingConfidenceSequence extends BaseProcedure {
     if (!(Number.isFinite(lower) && Number.isFinite(upper) && lower < upper)) invalid("need finite bounds lower < upper");
     if (!(0 < alpha && alpha < 1)) invalid("alpha must lie in (0, 1)");
     if (!Number.isInteger(grid) || grid < 10) invalid("grid must be an int, at least 10");
-    this.points = [];
-    for (let j = 0; j < grid; j++) this.points.push((j + 0.5) / grid);
-    this.logLevel = Math.log(1.0 / alpha);
-    this.c = Math.log(2.0 / alpha);
+    this.edges = Array.from({ length: grid + 1 }, (_, j) => j / grid);
+    this.logLevel = -Math.log(alpha);
+    this.c = LOG2 + this.logLevel;
   }
 
   static fromConfig(c: Config): BettingConfidenceSequence {
@@ -206,37 +205,51 @@ export class BettingConfidenceSequence extends BaseProcedure {
   }
 
   initialState(): BettingCSState {
-    const zeros = this.points.map(() => 0.0);
+    const zeros = new Array<number>(this.grid).fill(0.0);
     return { n: 0, total: 0.0, squares: 0.0, log_up: zeros, log_down: [...zeros], lower: null, upper: null };
   }
 
   private scale(y: number): number {
-    return this.lower + y * (this.upper - this.lower);
+    if (y <= 0.0) return this.lower;
+    if (y >= 1.0) return this.upper;
+    const width = this.upper - this.lower;
+    const value = Number.isFinite(width) ? this.lower + y * width : (1.0 - y) * this.lower + y * this.upper;
+    return pyMax(this.lower, pyMin(this.upper, value));
   }
 
   step(state: State, x: StatInput): [BettingCSState, State] {
     const s = state as BettingCSState;
-    const y = ((x[this.input] as number) - this.lower) / (this.upper - this.lower);
+    const value = x[this.input] as number, width = this.upper - this.lower;
+    const y = Number.isFinite(width) ? (value - this.lower) / width
+      : (value / 2 - this.lower / 2) / (this.upper / 2 - this.lower / 2);
     const i = s.n + 1;
     const mu = (0.5 + s.total) / i;
     const s2 = (0.25 + s.squares) / i;
     const stake = Math.sqrt((2.0 * this.c) / (s2 * i * Math.log1p(i)));
-    const logUp: number[] = [], logDown: number[] = [], kept: number[] = [];
-    this.points.forEach((mj, j) => {
-      const up = s.log_up[j] + Math.log1p(pyMin(stake, TRUNCATION / mj) * (y - mj));
-      const down = s.log_down[j] + Math.log1p(-pyMin(stake, TRUNCATION / (1.0 - mj)) * (y - mj));
+    const logUp: number[] = [], logDown: number[] = [];
+    let first = this.grid, last = -1;
+    for (let j = 0; j < this.grid; j++) {
+      // The up wealth decreases in the candidate mean, the down wealth increases.
+      // Their separate minima bound the mixture from below everywhere in the cell.
+      const left = this.edges[j], right = this.edges[j + 1];
+      const up = s.log_up[j] + Math.log1p(pyMin(stake, TRUNCATION / right) * (y - right));
+      const down = s.log_down[j] + Math.log1p(-pyMin(stake, TRUNCATION / (1.0 - left)) * (y - left));
       logUp.push(up);
       logDown.push(down);
-      if (logAdd(up, down) - LOG2 < this.logLevel) kept.push(mj);
-    });
-    const stepSize = 1.0 / this.grid;
-    let lo = kept.length ? pyMax(0.0, kept[0] - stepSize) : mu;
-    let hi = kept.length ? pyMin(1.0, kept[kept.length - 1] + stepSize) : mu;
-    lo = this.scale(lo);
-    hi = this.scale(hi);
-    if (s.lower !== null && s.upper !== null) {
-      lo = pyMax(lo, s.lower);
-      hi = pyMin(hi, s.upper);
+      if (logAdd(up, down) - LOG2 < this.logLevel) {
+        if (first === this.grid) first = j;
+        last = j;
+      }
+    }
+    // Keep the preceding interval if the surviving hull or its intersection is empty.
+    let lo = s.lower ?? this.lower, hi = s.upper ?? this.upper;
+    if (first <= last) {
+      const nextLo = pyMax(lo, this.scale(this.edges[first]));
+      const nextHi = pyMin(hi, this.scale(this.edges[last + 1]));
+      if (nextLo <= nextHi) {
+        lo = nextLo;
+        hi = nextHi;
+      }
     }
     const total = s.total + y;
     const d = y - mu;
@@ -250,12 +263,15 @@ export class BettingConfidenceSequence extends BaseProcedure {
     const s = decodeFields({
       n: "count", total: "number", squares: "number", log_up: "numbers", log_down: "numbers", lower: "number?", upper: "number?",
     }, data) as BettingCSState;
-    requireState(s.log_up.length === this.grid && s.log_down.length === this.grid, "one wealth per grid point");
-    requireState(s.squares >= 0 && 0 <= s.total && s.total <= s.n, "running sums out of range");
+    requireState(s.log_up.length === this.grid && s.log_down.length === this.grid, "two wealths per cell");
+    requireState(0 <= s.squares && s.squares <= s.n && 0 <= s.total && s.total <= s.n, "running sums out of range");
+    requireState(s.n === 0 ? s.lower === null && s.upper === null && s.log_up.every(v => v === 0) && s.log_down.every(v => v === 0)
+      : s.lower !== null && s.upper !== null && this.lower <= s.lower && s.lower <= s.upper && s.upper <= this.upper,
+      "invalid confidence interval");
     return s;
   }
 }
 
 register("betting_mean_test", "1", (c) => BettingMeanTest.fromConfig(c));
 register("sequential_sign_test", "1", (c) => SequentialSignTest.fromConfig(c));
-register("betting_confidence_sequence", "1", (c) => BettingConfidenceSequence.fromConfig(c));
+register("betting_confidence_sequence", "2", (c) => BettingConfidenceSequence.fromConfig(c));
