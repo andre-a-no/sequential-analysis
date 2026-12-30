@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from typing import Any, Generic, TypeVar
 
+from .canonical import binary64
 from .contracts import InputContract, validate_input
 from .errors import LifecycleError, NumericalError
 from .rng import SplitMix64
@@ -66,7 +67,33 @@ class Observation:
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> Observation:
-        return cls(d["input"], d["value"], d.get("source", ""), d.get("seq"), d.get("key"), d.get("time"))
+        # JSON.stringify can spell a real measurement as an integer beyond
+        # 2**53. Leave identifiers untouched for exact validation by the run.
+        return cls(d["input"], binary64(d["value"]), d.get("source", ""), d.get("seq"), d.get("key"),
+                   binary64(d.get("time")))
+
+
+def _snapshot_value(value: Any) -> Any:
+    # Copy only the containers in the observation format. Serializing here
+    # could turn an invalid value (e.g. a tuple) into a valid one.
+    if type(value) is list:
+        return [_snapshot_value(item) for item in value]
+    if type(value) is dict:
+        # A JSON writer can reorder fields. Give maps the same UTF-16 key
+        # order as canonical JSON even before the first checkpoint. Leave
+        # invalid keys for recording_problem, which runs after delivery.
+        items: Iterable = value.items()
+        if len(value) > 1 and all(_text(key) for key in value):
+            items = sorted(items, key=lambda pair: pair[0].encode("utf-16-be"))
+        return {key: _snapshot_value(item) for key, item in items}
+    return value
+
+
+def snapshot_observation(obs: Observation) -> Observation:
+    """Detach arrays and put JSON objects in canonical key order before buffering."""
+    if not isinstance(obs, Observation) or type(obs.value) not in (list, dict):
+        return obs
+    return Observation(obs.input, _snapshot_value(obs.value), obs.source, obs.seq, obs.key, obs.time)
 
 
 def _encode(value: Any) -> Any:
@@ -99,6 +126,11 @@ def _exact_int(v: Any) -> bool:
     return type(v) is int and abs(v) <= _MAX_EXACT
 
 
+def _sequence_number(v: Any) -> bool:
+    """Reserve 2**53 for the position after the last numbered observation."""
+    return type(v) is int and -_MAX_EXACT <= v < _MAX_EXACT
+
+
 def _plain_value(v: Any) -> bool:
     if type(v) is float:
         return math.isfinite(v)
@@ -120,9 +152,8 @@ def envelope_problem(obs: Any) -> str | None:
 
     Delivery orders and deduplicates by source and sequence number, and
     checkpoints its position per source, so these must be exact: the input
-    and source names strings, the sequence number None or an int within
-    2**53.  Such an observation is invalid input; it is not delivered, so
-    it is not in the observation log either.
+    and source names strings, the sequence number None or an int in
+    [-2**53, 2**53). Invalid envelopes never reach delivery or the log.
     """
     if not isinstance(obs, Observation):
         return f"expected an Observation, got {type(obs).__qualname__}; adapters wrap values in Observation(...)"
@@ -130,8 +161,8 @@ def envelope_problem(obs: Any) -> str | None:
         return f"input name {obs.input!r} must be a str"
     if not _text(obs.source):
         return f"source {obs.source!r} must be a str (it names the source in checkpoints)"
-    if obs.seq is not None and not _exact_int(obs.seq):
-        return f"sequence number {obs.seq!r} must be None or an int within 2**53"
+    if obs.seq is not None and not _sequence_number(obs.seq):
+        return f"sequence number {obs.seq!r} must be None or an int in [-2**53, 2**53)"
     return None
 
 

@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Novikov Laboratories LLC (Kazan, Tatarstan, Russian Federation)
 // Commercial licenses for use outside the AGPL: see COMMERCIAL.md
 // Exact anytime-valid comparison of two event rates; mirrors procedures/rates.py (RateRatioTest).
-import type { Json } from "../canonical.js";
+import { exactInt, type Json } from "../canonical.js";
 import { InputContract, type StatInput } from "../contracts.js";
-import { ContractViolation } from "../errors.js";
+import { ContractViolation, NumericalError } from "../errors.js";
 import { neumaierAdd, requireFinite } from "../numerics.js";
 import { decodeFields, register, requireState, type State } from "../procedure.js";
 import { BaseProcedure, bool, type Config, type Decision, int, invalid, num, nums, pyMax, pyMin, REJECT_H0, str } from "./util.js";
@@ -17,12 +17,10 @@ type RateRatioState = {
   grid_log_e: number[]; excluded: number[]; decision: Decision;
 };
 
-/** log Bin(k; n, q1) / Bin(k; n, q0): the binomial coefficients cancel. */
-function logBinomialRatio(k: number, n: number, q1: number, q0: number): number {
-  let out = 0.0;
-  if (k) out += k * (Math.log(q1) - Math.log(q0));
-  if (n - k) out += (n - k) * (Math.log1p(-q1) - Math.log1p(-q0));
-  return out;
+function addCount(current: number, increment: number): number {
+  // Checking the result would miss 2**53 + 1, which rounds back to 2**53.
+  if (increment > 2 ** 53 - current) throw new NumericalError("rate_ratio_test: count exceeds 2**53");
+  return current + increment;
 }
 
 /** Exact anytime-valid test and confidence sequence for a ratio of Poisson rates. */
@@ -115,9 +113,18 @@ export class RateRatioTest extends BaseProcedure {
 
   /** log of one pair's e-value against rho0 (0 when not betting). */
   pairLogE(rhoHat: number, rho0: number, alternative: string, kT: number, k: number, eT: number, eC: number): number {
+    return this.pairLogEForCounts(rhoHat, rho0, alternative, kT, k - kT, eT, eC);
+  }
+
+  // The two counts may each fit exactly even when their sum does not.
+  private pairLogEForCounts(rhoHat: number, rho0: number, alternative: string, kT: number, kC: number, eT: number, eC: number): number {
     if ((alternative === "greater" && rhoHat <= rho0) || (alternative === "less" && rhoHat >= rho0)) return 0.0;
-    if (k === 0 || rhoHat === rho0) return 0.0;
-    return logBinomialRatio(kT, k, RateRatioTest.share(rhoHat, eT, eC), RateRatioTest.share(rho0, eT, eC));
+    if ((kT === 0 && kC === 0) || rhoHat === rho0) return 0.0;
+    const q1 = RateRatioTest.share(rhoHat, eT, eC), q0 = RateRatioTest.share(rho0, eT, eC);
+    let out = 0.0;
+    if (kT) out += kT * (Math.log(q1) - Math.log(q0));
+    if (kC) out += kC * (Math.log1p(-q1) - Math.log1p(-q0));
+    return out;
   }
 
   private interval(s: RateRatioState): [number | null, number | null] {
@@ -145,7 +152,7 @@ export class RateRatioTest extends BaseProcedure {
     const ratio = rt !== null && rc ? rt / rc : null;
     const [lower, upper] = this.grid ? this.interval(s) : [null, null];
     return {
-      units: s.units[0] + s.units[1], rates: [rt, rc], rate_ratio: ratio, log_e_value: value,
+      units: addCount(s.units[0], s.units[1]), rates: [rt, rc], rate_ratio: ratio, log_e_value: value,
       p_value: pyMin(1.0, Math.exp(-s.max_log_e)), decision: s.decision, lower, upper, pairs: s.pairs,
     };
   }
@@ -160,9 +167,9 @@ export class RateRatioTest extends BaseProcedure {
     if (!(e > 0 && Number.isFinite(e)))
       throw new ContractViolation(`input '${this.exposureInput}': exposure must be positive, got ${e}`);
     const counts = [...s.counts], exposures = [...s.exposures], units = [...s.units];
-    counts[k] += count;
+    counts[k] = addCount(counts[k], count);
     exposures[k] += e;
-    units[k] += 1;
+    units[k] = addCount(units[k], 1);
     let logE = s.log_e, comp = s.comp, pairs = s.pairs;
     let pairK = s.pair_counts, pairE = s.pair_exposures;
     let gridLogE = s.grid_log_e, excluded = s.excluded;
@@ -172,21 +179,21 @@ export class RateRatioTest extends BaseProcedure {
     } else {
       pending = [];
       const [kT, eT, kC, eC] = k === 0 ? [count, e, s.pending[1], s.pending[2]] : [s.pending[1], s.pending[2], count, e];
-      const total = kT + kC;
+      const nextPairCounts = [addCount(pairK[0], kT), addCount(pairK[1], kC)];
       const rhoHat = this.plugIn(pairK, pairE);
-      [logE, comp] = neumaierAdd(logE, comp, this.pairLogE(rhoHat, this.rho0, this.alternative, kT, total, eT, eC));
+      [logE, comp] = neumaierAdd(logE, comp, this.pairLogEForCounts(rhoHat, this.rho0, this.alternative, kT, kC, eT, eC));
       if (this.grid) {
         const newGrid: number[] = [], newExcluded: number[] = [];
         this.points.forEach((rho, j) => {
-          const g = gridLogE[j] + this.pairLogE(rhoHat, rho, "two-sided", kT, total, eT, eC);
+          const g = gridLogE[j] + this.pairLogEForCounts(rhoHat, rho, "two-sided", kT, kC, eT, eC);
           newGrid.push(g);
           newExcluded.push(excluded[j] || g >= this.logLevel ? 1 : 0);
         });
         gridLogE = newGrid;
         excluded = newExcluded;
       }
-      pairs += 1;
-      pairK = [pairK[0] + kT, pairK[1] + kC];
+      pairs = addCount(pairs, 1);
+      pairK = nextPairCounts;
       pairE = [pairE[0] + eT, pairE[1] + eC];
     }
     const value = requireFinite(logE + comp, "log e-value");
@@ -211,7 +218,7 @@ export class RateRatioTest extends BaseProcedure {
     requireState(s.grid_log_e.length === this.grid && s.excluded.length === this.grid, "one value per grid point");
     requireState(s.excluded.every((x) => x === 0 || x === 1), "exclusion flags are 0 or 1");
     const p = s.pending;
-    requireState(p.length === 0 || (p.length === 3 && (p[0] === 0 || p[0] === 1) && Number.isInteger(p[1]) && p[2] > 0),
+    requireState(p.length === 0 || (p.length === 3 && (p[0] === 0 || p[0] === 1) && exactInt(p[1]) && p[1] >= 0 && p[2] > 0),
       "pending (arm, count, exposure)");
     requireState([s.counts, s.exposures, s.units, s.pair_counts, s.pair_exposures].every((v) => v.length === 2), "two arms");
     requireState(2 * s.pairs <= s.units[0] + s.units[1], "more pairs than units");

@@ -3,7 +3,7 @@
 // Commercial licenses for use outside the AGPL: see COMMERCIAL.md
 // Run: one execution of a procedure, its checkpoints and their restoration (SPEC.md, "Runs" and "Checkpoints").
 import { randomUUID } from "node:crypto";
-import { canonicalJson, normalize, sameJson, sha256Hex, type Json } from "./canonical.js";
+import { canonicalJson, exactInt, normalize, sameJson, sha256Hex, type Json } from "./canonical.js";
 import { validateInput, type StatInput } from "./contracts.js";
 import { Delivery } from "./delivery.js";
 import {
@@ -14,7 +14,7 @@ import {
   NumericalError,
 } from "./errors.js";
 import { ObservationLog, type LogPosition } from "./log.js";
-import { complete, envelopeProblem, recordingProblem, type Observation } from "./observation.js";
+import { complete, envelopeProblem, recordingProblem, snapshotValue, type Observation } from "./observation.js";
 import { identity, type Output, type Procedure, type State } from "./procedure.js";
 import { SplitMix64 } from "./rng.js";
 import { Independent, InvalidInput, type Topology } from "./topology.js";
@@ -64,7 +64,7 @@ export function validateCheckpoint(cp: unknown): asserts cp is Record<string, Js
     counters: ["object"], provenance: ["object"],
   };
   const typeOf = (v: Json): string =>
-    v === null ? "null" : Array.isArray(v) ? "array" : typeof v === "number" ? (Number.isInteger(v) ? "integer" : "number") : typeof v;
+    v === null ? "null" : Array.isArray(v) ? "array" : exactInt(v) ? "integer" : typeof v;
   for (const [name, allowed] of Object.entries(types)) {
     if (!(name in c)) throw bad(`missing field '${name}'`);
     if (!allowed.includes(typeOf(c[name]))) throw bad(`field '${name}' has type ${typeOf(c[name])}`);
@@ -88,19 +88,19 @@ export function validateCheckpoint(cp: unknown): asserts cp is Record<string, Js
   if ((prov.run_id ?? c.run_id) !== c.run_id) throw bad("provenance names another run");
   if (prov.seed !== null && !(typeof prov.seed === "string" && /^-?[0-9]+$/.test(prov.seed))) throw bad("seed is not a decimal string");
   const streak = prov.max_invalid_streak;
-  if (streak !== undefined && streak !== null && !(Number.isInteger(streak) && (streak as number) >= 1))
+  if (streak !== undefined && streak !== null && !(exactInt(streak) && streak >= 1))
     throw bad("max_invalid_streak must be a positive integer or null");
   const log = c.log;
   if (log !== undefined && log !== null) {
     const l = log as Record<string, Json>;
     if (typeof l !== "object" || !["path", "count", "offset", "digest"].every((k) => k in l)) throw bad("log position needs path, count, offset and digest");
     if (l.path !== null && typeof l.path !== "string") throw bad("log path must be a string or null");
-    for (const name of ["count", "offset"]) if (!(Number.isInteger(l[name]) && (l[name] as number) >= 0)) throw bad(`log ${name} must be a non-negative integer`);
+    for (const name of ["count", "offset"]) if (!(exactInt(l[name]) && l[name] >= 0)) throw bad(`log ${name} must be a non-negative integer`);
     if (typeof l.digest !== "string" || l.digest.length !== 64 || !HEX64.test(l.digest)) throw bad("log digest is not a SHA-256 hex digest");
     if (![undefined, null, "flush", "fsync"].includes(l.sync as string)) throw bad("log sync must be 'flush' or 'fsync'");
   }
   const counters = c.counters as Record<string, Json>;
-  if (!Object.values(counters).every((v) => Number.isInteger(v) && (v as number) >= 0)) throw bad("counters must be non-negative integers");
+  if (!Object.values(counters).every((v) => exactInt(v) && v >= 0)) throw bad("counters must be non-negative integers");
   const unknown = Object.keys(counters).filter((k) => !COUNTERS.includes(k)).sort();
   if (unknown.length) throw bad(`unknown counters ${unknown}`);
   const errors = c.consumer_errors ?? [];
@@ -143,7 +143,7 @@ export class Run {
     const onInvalid = options.onInvalid ?? "skip";
     if (!(onInvalid === "skip" || onInvalid === "raise" || onInvalid.startsWith("raise:"))) throw new Error("on_invalid must be 'skip', 'raise' or 'raise:<name>'");
     const streak = options.maxInvalidStreak ?? null;
-    if (streak !== null && !(Number.isInteger(streak) && streak >= 1)) throw new Error("max_invalid_streak must be a positive integer or null");
+    if (streak !== null && !(exactInt(streak) && streak >= 1)) throw new Error("max_invalid_streak must be a positive integer or null");
     if (options.runId !== undefined && !options.runId) throw new Error("run_id must be a non-empty string");
     if (options.log && !options.log.isEmpty()) throw new Error("a new run needs an empty log; to continue a run, use Run.restore");
     this.procedure = procedure;
@@ -390,10 +390,13 @@ export class Run {
   /** Continue a run from a checkpoint written by this executor or by the Python library. */
   static restore(
     procedure: Procedure,
-    cp: unknown,
+    checkpoint: unknown,
     options: { topology?: Topology; delivery?: Delivery; consumers?: Consumer[]; onInvalid?: OnInvalid; log?: ObservationLog | null; clock?: () => number } = {},
   ): Run {
-    validateCheckpoint(cp);
+    validateCheckpoint(checkpoint);
+    // State decoders and topology queues can retain nested values. Let the caller
+    // reuse the checkpoint as soon as restoration returns.
+    const cp = snapshotValue(checkpoint) as Record<string, Json>;
     const cid = checkpointId(cp);
     const topology = options.topology ?? new Independent();
     const delivery = options.delivery ?? new Delivery();
@@ -453,8 +456,8 @@ export class Run {
     run.terminal = cp.terminal as boolean;
     run.historyDigest = cp.history_digest as string;
     run.counters = { ...run.counters, ...(cp.counters as Record<string, number>) };
-    run.consumerErrors = [...((cp.consumer_errors as Json[] | undefined) ?? [])];
-    run.provenance = normalize(prov);
+    run.consumerErrors = (cp.consumer_errors as Json[] | undefined) ?? [];
+    run.provenance = prov;
     const discarded = log && logState ? log.restore(logState) : 0;
     run.log = log ?? null;
     run.status = "paused";
