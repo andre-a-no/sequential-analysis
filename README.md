@@ -19,7 +19,8 @@ autoregression, lead-lag and Granger tests, drifting regressions for
 pairs) and streams of events (Hawkes processes, event studies, an as-of
 join of news to price bars), and volatility (GARCH). Every procedure may be monitored
 after each observation and stopped at any time, and a run is checkpointed
-and resumed bit for bit, in Python or in the TypeScript executor.
+and resumed in Python or in the TypeScript executor. Bit-for-bit continuation
+requires matching inputs, procedure configuration and arithmetic.
 
 Documentation and tutorials: https://andre-a-no.github.io/sequential-analysis/
 
@@ -322,20 +323,19 @@ holds:
   To move such a run, start a new one from its state
   (`Run(..., initial_state=..., initialized_from=...)`): the numbers carry
   over, the provenance says it is a new run.
-- **Bit for bit, and where.** With the Python backend a run depends only
-  on IEEE 754 arithmetic, sums in a fixed left-to-right order, and the
-  `exp`, `log` and similar functions of the platform's C library (through
-  the `math` module) — not on the Python version (3.8 to 3.14 give the
-  same bits). The mainstream C libraries agree on these functions in all
-  but rare cases; the conformance vectors in `conformance/` pin the bits
-  down and are checked in CI, in Python and in JavaScript. With the numpy backend a run is reproducible bit for bit
-  on the same machine and numpy version; numpy's `exp`, `log` and sums may
-  change their last bits between numpy versions and processors. The
-  provenance records the numpy version, and restoring a numpy run under
-  another one logs a `numpy_version` incident: the continuation is
-  statistically the same, but may differ in the last bits from the
-  uninterrupted run. Where results must agree bit for bit across machines,
-  choose `backend="python"`.
+- **Fixed group sequential plans.** Compute the design once. Before the
+  first run, call `freeze_group_plan(procedure)` from `sequential_analysis.plans`.
+  Use `load_group_plan(plan)` for the first run and every restore. This
+  preserves the exact decision thresholds, including conversions to t.
+  The [checkpoint guide](https://andre-a-no.github.io/sequential-analysis/checkpoints/)
+  gives a complete example.
+- **Arithmetic.** Python's `math` functions can differ in their last bits
+  across systems. NumPy results may also vary across processors and
+  releases. The provenance records the NumPy version, and a change logs
+  a `numpy_version` incident on restore. Even a small difference can
+  change a decision at a boundary. A fixed plan removes a source of
+  variation in the thresholds. For bitwise reproducibility also verify
+  the arithmetic of the statistic on the target systems.
 - **Randomness.** Randomized procedures draw from one SplitMix64 state,
   stored in the checkpoint; the numpy backend draws exactly the same
   uniforms from it, so the particle filter consumes the same random
@@ -350,7 +350,7 @@ holds:
   size allows.
 - **Not part of the trajectory.** Wall-clock times in the provenance
   events and a run identifier generated when none is given differ from run
-  to run; the history digest and every output do not.
+  to run. For identical accepted inputs the history digest stays fixed.
 <!-- --8<-- [end:checkpoints] -->
 
 ## Plotting

@@ -18,12 +18,32 @@ type GSState = { n: number; mean: number; m2: number; analysis: number; decision
 
 const copysign = (x: number, sign: number): number => (sign < 0 || Object.is(sign, -0) ? -Math.abs(x) : Math.abs(x));
 
+// Frozen plans carry the thresholds actually used at each look, including t conversions.
+// Old configurations deliberately retain their original conversion path and identity.
+function executionLimits(raw: Json | undefined, sigma: number | null, bounds: number[], futility: number[] | null,
+                         convert: (z: number, i: number) => number): [number[], number[] | null] {
+  if (raw === undefined) return [bounds.map(convert), futility === null ? null : futility.map(convert)];
+  if (sigma !== null || raw === null || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).length !== 2)
+    invalid("t limits require estimated variance and both boundary fields");
+  const b = nums(raw, "bounds");
+  const f = raw.futility === null ? null : nums(raw, "futility");
+  if (b.length !== bounds.length || !b.every((v) => Number.isFinite(v) && v > 0) || (f === null) !== (futility === null)
+      || (f !== null && (f.length !== b.length || !f.every((v, i) => Number.isFinite(v) && v <= b[i]))))
+    invalid("inconsistent t limits");
+  return [[...b], f === null ? null : [...f]];
+}
+
+function limitConfig(pinned: boolean, bounds: number[], futility: number[] | null): Config {
+  return pinned ? { t_limits: { bounds: [...bounds], futility: futility === null ? null : [...futility] } } : {};
+}
+
 export class GroupSequentialTest extends BaseProcedure {
   readonly name = "group_sequential_test";
   readonly version = "4";
   readonly analyses: number[];
   readonly bounds: number[];
   readonly futility: number[] | null;
+  private readonly pinned: boolean;
   private readonly convertedBounds: number[];
   private readonly convertedFutility: number[] | null;
 
@@ -36,6 +56,7 @@ export class GroupSequentialTest extends BaseProcedure {
     futility: number[] | null = null,
     readonly label = "",
     readonly input = "x",
+    tLimits?: Json,
   ) {
     super();
     if (sigma !== null && !(sigma > 0 && Number.isFinite(sigma))) invalid("sigma must be positive and finite, or None to estimate it");
@@ -51,18 +72,20 @@ export class GroupSequentialTest extends BaseProcedure {
     this.analyses = ns;
     this.bounds = [...bounds];
     this.futility = futility === null ? null : [...futility];
-    this.convertedBounds = this.bounds.map((b, i) => this.converted(b, ns[i]));
-    this.convertedFutility = this.futility === null ? null : this.futility.map((f, i) => this.converted(f, ns[i]));
+    this.pinned = tLimits !== undefined;
+    [this.convertedBounds, this.convertedFutility] = executionLimits(tLimits, this.sigma, this.bounds, this.futility,
+      (z, i) => this.converted(z, this.analyses[i]));
   }
 
   static fromConfig(c: Config): GroupSequentialTest {
     const fut = c.futility === null ? null : nums(c, "futility");
     return new GroupSequentialTest(optNum(c, "sigma"), nums(c, "analyses"), nums(c, "bounds"), num(c, "theta0"), bool(c, "two_sided"),
-      fut, str(c, "label"), str(c, "input"));
+      fut, str(c, "label"), str(c, "input"), c.t_limits);
   }
 
   config(): Config {
     return {
+      ...limitConfig(this.pinned, this.convertedBounds, this.convertedFutility),
       sigma: this.sigma, theta0: this.theta0, analyses: [...this.analyses], bounds: [...this.bounds], two_sided: this.twoSided,
       futility: this.futility === null ? null : [...this.futility], label: this.label, input: this.input,
     };
@@ -654,6 +677,7 @@ export class GroupSequentialTwoMeans extends TwoArm {
   readonly version = "1";
   private readonly c: Config;
   readonly sigma: number | null;
+  private readonly pinned: boolean;
   private readonly convertedBounds: number[];
   private readonly convertedFutility: number[] | null;
 
@@ -663,8 +687,9 @@ export class GroupSequentialTwoMeans extends TwoArm {
     this.sigma = optNum(c, "sigma");
     if (this.sigma !== null && !(Number.isFinite(this.sigma) && this.sigma > 0)) invalid("sigma must be positive and finite, or None");
     if (this.sigma === null && this.analyses[0] < 3) invalid("with an estimated variance the first analysis needs at least three units");
-    this.convertedBounds = this.bounds.map((b, i) => this.converted(b, this.analyses[i]));
-    this.convertedFutility = this.futility === null ? null : this.futility.map((f, i) => this.converted(f, this.analyses[i]));
+    this.pinned = c.t_limits !== undefined;
+    [this.convertedBounds, this.convertedFutility] = executionLimits(c.t_limits, this.sigma, this.bounds, this.futility,
+      (z, i) => this.converted(z, this.analyses[i]));
   }
 
   private converted(z: number, n: number): number {
@@ -677,7 +702,7 @@ export class GroupSequentialTwoMeans extends TwoArm {
   }
 
   config(): Config {
-    return { ...this.common(this.c), sigma: this.sigma };
+    return { ...this.common(this.c), sigma: this.sigma, ...limitConfig(this.pinned, this.convertedBounds, this.convertedFutility) };
   }
 
   inputs(): Record<string, InputContract> {

@@ -73,6 +73,38 @@ class GroupSequentialOutput:
     decision: str | None
 
 
+def _execution_limits(
+    proc: GroupSequentialTest | GroupSequentialTwoMeans, t_limits: dict | None
+) -> tuple[tuple[float, ...], tuple[float, ...] | None]:
+    """Use a frozen pair of t arrays if present, otherwise convert the design once."""
+    if t_limits is None:
+        return (tuple(proc._converted(b, n) for b, n in zip_strict(proc.bounds, proc.analyses)),
+                None if proc.futility is None else
+                tuple(proc._converted(f, n) for f, n in zip_strict(proc.futility, proc.analyses)))
+    if proc.sigma is not None or not isinstance(t_limits, dict) or set(t_limits) != {"bounds", "futility"}:
+        raise ValueError("t limits require estimated variance and both boundary fields")
+
+    def thresholds(values):
+        if (not isinstance(values, list) or len(values) != len(proc.analyses)
+                or any(type(x) not in (int, float) or not math.isfinite(x) for x in values)):
+            raise ValueError("need one finite t threshold per analysis")
+        return tuple(float(x) for x in values)
+
+    bounds = thresholds(t_limits["bounds"])
+    futility = None if t_limits["futility"] is None else thresholds(t_limits["futility"])
+    if (any(b <= 0 for b in bounds) or (futility is None) != (proc.futility is None)
+            or (futility is not None and any(f > b for f, b in zip_strict(futility, bounds)))):
+        raise ValueError("inconsistent t limits")
+    return bounds, futility
+
+
+def _limit_config(proc: GroupSequentialTest | GroupSequentialTwoMeans) -> dict:
+    if not proc._pinned:
+        return {}
+    return {"t_limits": {"bounds": list(proc._bounds),
+                         "futility": None if proc._futility is None else list(proc._futility)}}
+
+
 class GroupSequentialTest(Procedure):
     name = "group_sequential_test"
     version = "4"  # 4: t boundaries beyond 2e4 degrees of freedom from the more accurate t tail
@@ -93,6 +125,7 @@ class GroupSequentialTest(Procedure):
         futility: Sequence[float] | None = None,
         label: str = "",
         input: str = "x",
+        t_limits: dict | None = None,
     ):
         if sigma is not None and not (sigma > 0 and math.isfinite(sigma)):
             raise ValueError("sigma must be positive and finite, or None to estimate it")
@@ -111,11 +144,8 @@ class GroupSequentialTest(Procedure):
         self.analyses, self.bounds = tuple(ns), tuple(float(b) for b in bounds)
         self.futility = None if futility is None else tuple(float(f) for f in futility)
         self.label, self.input = label, input
-        self._bounds = tuple(self._converted(b, n) for b, n in zip_strict(self.bounds, ns))
-        self._futility = (
-            None if self.futility is None
-            else tuple(self._converted(f, n) for f, n in zip_strict(self.futility, ns))
-        )
+        self._pinned = t_limits is not None
+        self._bounds, self._futility = _execution_limits(self, t_limits)
 
     @classmethod
     def from_design(
@@ -129,6 +159,7 @@ class GroupSequentialTest(Procedure):
 
     def config(self) -> dict:
         return {
+            **_limit_config(self),
             "sigma": self.sigma,
             "theta0": self.theta0,
             "analyses": list(self.analyses),
@@ -625,6 +656,7 @@ class GroupSequentialTwoMeans(_TwoArmGroupSequential):
         return "exact" if self.sigma is not None else "asymptotic"
 
     def __init__(self, sigma: float | None, analyses: Sequence[int], bounds: Sequence[float], *,
+                 t_limits: dict | None = None,
                  futility: Sequence[float] | None = None, two_sided: bool = False, alternative: str = "greater",
                  arms: tuple[int, int] = (1, 0), arm_input: str = "arm", input: str = "y", label: str = ""):
         if sigma is not None and (type(sigma) not in (int, float) or not (math.isfinite(sigma) and sigma > 0)):
@@ -633,9 +665,8 @@ class GroupSequentialTwoMeans(_TwoArmGroupSequential):
         if sigma is None and self.analyses[0] < 3:
             raise ValueError("with an estimated variance the first analysis needs at least three units")
         self.sigma = None if sigma is None else float(sigma)
-        self._bounds = tuple(self._converted(b, n) for b, n in zip_strict(self.bounds, self.analyses))
-        self._futility = (None if self.futility is None
-                          else tuple(self._converted(f, n) for f, n in zip_strict(self.futility, self.analyses)))
+        self._pinned = t_limits is not None
+        self._bounds, self._futility = _execution_limits(self, t_limits)
 
     @classmethod
     def from_design(cls, design: GroupSequentialDesign, n_max: int, sigma: float | None, *,
@@ -645,7 +676,7 @@ class GroupSequentialTwoMeans(_TwoArmGroupSequential):
         return cls(sigma, counts, bounds, futility=futility, two_sided=design.two_sided, **kwargs)
 
     def config(self) -> dict:
-        return {**self._common_config(), "sigma": self.sigma}
+        return {**self._common_config(), "sigma": self.sigma, **_limit_config(self)}
 
     def inputs(self):
         return {self.arm_input: InputContract(self.arm_input, kind="integer", lower=0),
