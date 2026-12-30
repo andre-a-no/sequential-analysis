@@ -17,6 +17,10 @@ hidden Markov filters with smoothing, forecasting with fixed or
 continuously learnt parameters, several series at once (vector
 autoregression, lead-lag and Granger tests, drifting regressions for
 pairs) and streams of events (Hawkes processes, event studies, an as-of
+join of news to price bars), and volatility (GARCH). Every procedure may be monitored
+after each observation and stopped at any time, and a run is checkpointed
+and resumed in Python or in the TypeScript executor. Bit-for-bit continuation
+requires matching inputs, procedure configuration and arithmetic.
 join of news to price bars), and volatility (GARCH). Runs can be inspected, checkpointed and resumed in Python or in the
 TypeScript executor for supported procedures. Valid stopping rules and
 error guarantees depend on the procedure and its assumptions.
@@ -349,6 +353,23 @@ holds:
   change a decision at a boundary. A fixed plan removes a source of
   variation in the thresholds. For bitwise reproducibility also verify
   the arithmetic of the statistic on the target systems.
+
+- **Bit for bit, and where.** With the Python backend a run depends only
+  on IEEE 754 arithmetic, sums in a fixed left-to-right order, and the
+  `exp`, `log` and similar functions of the platform's C library (through
+  the `math` module) — not on the Python version (3.8 to 3.14 give the
+  same bits). The mainstream C libraries agree on these functions in all
+  but rare cases; the conformance vectors in `conformance/` pin the bits
+  down and are checked in CI, in Python and in JavaScript. With the numpy backend a run is reproducible bit for bit
+  on the same machine and numpy version; numpy's `exp`, `log` and sums may
+  change their last bits between numpy versions and processors. The
+  provenance records the numpy version, and restoring a numpy run under
+  another one logs a `numpy_version` incident. Differences in the last bits can
+  change a decision at a boundary. For exact replay, fix the backend,
+  platform math library, implementation and evaluation order. The
+  cross-language tests specify their own numerical tolerances.
+
+fix/freeze-group-decision-plans
 - **Randomness.** Randomized procedures draw from one SplitMix64 state,
   stored in the checkpoint; the numpy backend draws exactly the same
   uniforms from it, so the particle filter consumes the same random
