@@ -9,6 +9,11 @@ import { createHash } from "node:crypto";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+/** For fields declared as integers. SPEC 1 includes both endpoints. */
+export function exactInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && Math.abs(v) <= 2 ** 53;
+}
+
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 function text(s: string): string {

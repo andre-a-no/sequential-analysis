@@ -1,0 +1,20 @@
+replications per cell: 20000, seed 20261003
+SPRT thresholds: -2.9444, 2.9444; integrated error 0.0378584933
+2-SPRT, bound: a = 2.9957322736, theta* = 0.25, n_max = 96
+2-SPRT, matched: a = 2.4351572817, theta* = 0.25, n_max = 78
+
+test              theta      E[N]     s.e.  max N  P(reject H0)     s.e.
+SPRT               0.00  24.11260  0.11987    181       0.03990  0.00138
+SPRT               0.25  42.06550  0.24318    358       0.50215  0.00354
+SPRT               0.50  23.96885  0.11933    221       0.96005  0.00138
+2-SPRT, bound      0.00  33.04780  0.09762     92       0.02195  0.00104
+2-SPRT, bound      0.25  48.00565  0.12196     92       0.50070  0.00354
+2-SPRT, bound      0.50  32.87955  0.09729     88       0.97725  0.00105
+2-SPRT, matched    0.00  26.64895  0.08272     73       0.03920  0.00137
+2-SPRT, matched    0.25  36.66140  0.09972     74       0.50260  0.00354
+2-SPRT, matched    0.50  26.44295  0.08220     75       0.95970  0.00139
+
+Paired differences in N (matched 2-SPRT minus SPRT)
+theta = 0.00: mean 2.53635, s.e. 0.07009
+theta = 0.25: mean -5.40410, s.e. 0.18927
+theta = 0.50: mean 2.47410, s.e. 0.06798

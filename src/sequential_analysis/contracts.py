@@ -70,8 +70,8 @@ class InputContract:
             )
         if not math.isfinite(v):
             raise ContractViolation(f"input {self.name!r}: non-finite value {v!r}")
-        if self.kind == "integer" and v != int(v):
-            raise ContractViolation(f"input {self.name!r}: expected an integer, got {v!r}")
+        if self.kind == "integer" and (abs(v) > _MAX_EXACT_INT or v != int(v)):
+            raise ContractViolation(f"input {self.name!r}: expected an integer within 2**53, got {v!r}")
         if self.kind == "binary" and v not in (0, 1):
             raise ContractViolation(f"input {self.name!r}: expected 0 or 1, got {v!r}")
         if self.lower is not None and v < self.lower:

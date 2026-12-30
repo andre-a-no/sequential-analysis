@@ -19,23 +19,32 @@ strict    reject gaps with OrderingError; late duplicates are dropped when
 sequence number that has not yet been delivered.  Observations held back
 by the `sequence` policy are deliberately not persisted; after a restore
 they are fetched again from the source, starting at its position.
+These positions say nothing about the order between sources. When that
+order affects inference, replay the original arrivals, including those
+held back before the checkpoint (see `sequential_analysis.sources.skip_to`).
 
 The `duplicates` counter is informational: after a restore, duplicates
 that `skip_to` filters before they reach delivery are not counted again.
 """
 from __future__ import annotations
 
-from .core import Observation
+from .core import Observation, _exact_int, _sequence_number, snapshot_observation
 from .errors import OrderingError
 
 POLICIES = ("arrival", "sequence", "strict")
+
+
+def _checked_seq(n: int) -> int:
+    if not _sequence_number(n):
+        raise ValueError(f"sequence number {n!r} must be an int in [-2**53, 2**53)")
+    return n
 
 
 class Delivery:
     def __init__(self, policy: str = "arrival", *, dedup: bool = True, start: int = 0):
         if policy not in POLICIES:
             raise ValueError(f"unknown delivery policy {policy!r}")
-        if type(start) is not int or abs(start) > 2**53:
+        if not _exact_int(start):
             raise ValueError(f"start must be an int within 2**53, got {start!r}")
         if type(dedup) is not bool:
             raise ValueError(f"dedup must be True or False, got {dedup!r}")
@@ -68,7 +77,10 @@ class Delivery:
         """
         if self.policy != "arrival":
             raise OrderingError(f"policy {self.policy!r} cannot pass over sequence numbers")
-        if obs.seq is None or self.delivered(obs):
+        if obs.seq is None:
+            return
+        _checked_seq(obs.seq)
+        if self.delivered(obs):
             return
         src, nxt = obs.source, self._next.get(obs.source, self.start)
         ahead = self._ahead.setdefault(src, set())
@@ -86,12 +98,13 @@ class Delivery:
         A gap ahead of numbers not yet delivered is remembered until they
         are; it is not part of the checkpoint (an adapter that reads the
         source again declares it again).  Only the arrival policy can pass
-        over numbers.
+        over numbers. Both endpoints are positions, so the exclusive
+        stop may be 2**53.
         """
         if self.policy != "arrival":
             raise OrderingError(f"policy {self.policy!r} cannot pass over sequence numbers")
-        if type(first) is not int or type(stop) is not int:
-            raise ValueError("first and stop must be ints")
+        if not _exact_int(first) or not _exact_int(stop):
+            raise ValueError("first and stop must be ints within 2**53")
         if stop <= first:
             return
         nxt = self._next.get(source, self.start)
@@ -135,11 +148,12 @@ class Delivery:
 
     def push(self, obs: Observation) -> list[Observation]:
         """Accept one arriving observation; return those now deliverable, in order."""
+        obs = snapshot_observation(obs)
         if obs.seq is None:
             if self.policy != "arrival":
                 raise OrderingError(f"policy {self.policy!r} needs sequence numbers (source {obs.source!r})")
             return [obs]
-        src, seq = obs.source, obs.seq
+        src, seq = obs.source, _checked_seq(obs.seq)
         nxt = self._next.get(src, self.start)
 
         if self.policy == "arrival":
@@ -186,13 +200,14 @@ class Delivery:
     def restore(self, state: dict) -> None:
         """Restore positions from a checkpoint; a value of the wrong type is refused (ValueError), not converted."""
 
-        def position(n) -> int:
-            if type(n) is not int:
-                raise ValueError(f"sequence position {n!r} is not an integer")
+        def position(n: int) -> int:
+            if not _exact_int(n):
+                raise ValueError(f"sequence position {n!r} must be an int within 2**53")
             return n
 
-        self._next = {s: position(n) for s, n in state["next"].items()}
-        self._ahead = {s: {position(n) for n in a} for s, a in state.get("ahead", {}).items()}
+        positions = {s: position(n) for s, n in state["next"].items()}
+        ahead = {s: {_checked_seq(n) for n in a} for s, a in state.get("ahead", {}).items()}
+        self._next, self._ahead = positions, ahead
         self._pending = {}
         self._gaps = {}
         self.duplicates = position(state.get("duplicates", 0))
