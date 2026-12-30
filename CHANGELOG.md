@@ -6,7 +6,55 @@ change the checkpoint, log and cache formats, which are versioned
 separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 `.design-cache/1`).
 
-## Unreleased
+## 0.5.0 — 2026-12-30
+
+### Upgrading from 0.4
+
+- The Python and TypeScript packages move together to 0.5.0. Checkpoint,
+  log and history formats stay at 2. Two interval procedures now require
+  a fresh run from the original observations. See the migration rules in
+  section 11 of [SPEC.md](SPEC.md) before resuming a saved experiment.
+- A downstream requirement of `>=0.4,<0.5` excludes this build. Test the
+  application and its storage layer together with the new procedures
+  before moving their requirements to `>=0.5,<0.6`.
+- Python 3.8 remains supported through the wheel. Source installation
+  needs Python 3.9 or later for the build dependency `setuptools>=77`.
+
+### Fixed: observation ownership and paired simulation
+- Snapshot nested JSON values before buffering in Python and TypeScript
+  and before asynchronous queueing in Python. Reading an in-memory Python
+  log returns fresh values. Reusing an adapter buffer or editing a read
+  record can no longer change a later decision through that alias.
+- Dropping a duplicate on a full asynchronous queue no longer suppresses
+  the observation already waiting in that queue. Preserve TypeScript
+  observation getters and flag sparse arrays as unrecordable.
+- Capture and restore nested Python objects in UTF-16 key order. Select
+  fields by name in custom transforms. Older logs cannot recover the
+  original insertion order. Use arrays when order matters.
+- Use finite binary64 measurements consistently across Python and
+  TypeScript, including floats above 2^53. Keep integer identifiers and
+  counts in their exact range. Document replay across sequence gaps.
+- Reserve 2^53 for a sequence position. The largest event number is
+  2^53 - 1 so that its successor can be stored. Checkpoints with larger
+  numbers in the delivery ahead set are incompatible.
+- Detach TypeScript state from a supplied checkpoint and check cumulative
+  event counts in RateRatioTest before addition.
+- The Gaussian comparison in example 04 now calibrates by integration and
+  pairs paths by parameter and replication. Example 10 exercises recovery,
+  redelivery and buffer reuse. See the
+  [results](https://github.com/andre-a-no/sequential-analysis/blob/419c64455154368ce29eeb99d597cfda7e48c96a/paper/recovery/README.md).
+
+### Fixed confidence sequences for bounded means
+- `BettingConfidenceSequence` and the interval in `BoundedABTest`
+  now invert the betting rule over whole cells in Python, NumPy and
+  TypeScript. With a fixed set of midpoints, even a constant stream
+  could exclude its true mean and later return reversed endpoints.
+  The new intervals can be wider. If no cell survives or the running
+  intersection would be empty, the last interval is retained.
+- Both procedures now have version `2`. Version `1` checkpoints store
+  different wealths and cannot be resumed as version `2`. Replay the
+  original observations from the start to rebuild the state. The public
+  arguments, output fields and checkpoint format are unchanged.
 
 ### Added: portable fixed-schedule group plans
 - `sequential_analysis.plans` freezes an evaluated plan before the first

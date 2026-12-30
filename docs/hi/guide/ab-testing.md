@@ -85,7 +85,7 @@ print(f"after {out.n} users: mean revenue {out.means[0]:.2f} (treatment) vs {out
 ```
 
 ```text
-after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.30, 1.30]
+after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.40, 1.40]
 ```
 
 अंतराल 20,000 में से हर बार देखने पर एक साथ वैध है, सिर्फ़ आख़िरी बार नहीं।

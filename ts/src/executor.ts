@@ -7,6 +7,7 @@ import type { Json } from "./canonical.js";
 import { Delivery, type Policy } from "./delivery.js";
 import { IncompatibleCheckpoint } from "./errors.js";
 import type { ObservationLog } from "./log.js";
+import { snapshotValue } from "./observation.js";
 import { fromIdentity, type Identity } from "./procedure.js";
 import "./procedures/index.js";
 import { Run, validateCheckpoint, type Consumer } from "./run.js";
@@ -25,7 +26,8 @@ export function restoreFromCheckpoint(
   validateCheckpoint(cp);
   let procedure, topology, delivery;
   try {
-    procedure = fromIdentity(cp.procedure as unknown as Identity);
+    // Factories may retain arrays from the configuration before Run.restore copies the state.
+    procedure = fromIdentity(snapshotValue(cp.procedure) as unknown as Identity);
     topology = topologyFromSpec((cp.topology as Record<string, Json>).spec);
     delivery = deliveryFromSpec((cp.delivery as Record<string, Json>).spec);
   } catch (error) {

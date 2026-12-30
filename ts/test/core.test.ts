@@ -12,6 +12,7 @@ import {
   ContractViolation,
   Delivery,
   IncompatibleCheckpoint,
+  InputContract,
   KeyJoin,
   ObservationLog,
   OrderingError,
@@ -21,6 +22,7 @@ import {
   canonicalJson,
   checkpointId,
   fromIdentity,
+  procedures,
   restoreFromCheckpoint,
   topologyFromSpec,
 } from "../src/index.js";
@@ -69,6 +71,143 @@ test("delivery policies", () => {
   a.push({ input: "x", value: 0, seq: 2 });
   a.push({ input: "x", value: 0, seq: 1 });
   assert.deepEqual(a.state(), { next: { x: 10 }, ahead: {}, duplicates: 0 });
+});
+
+test("the last numbered observation has an exact successor, even across a checkpoint", () => {
+  const end = 2 ** 53, procedure = new procedures.SPRT(new procedures.Gaussian(), 0, 1);
+  for (const policy of ["arrival", "sequence", "strict"] as const) {
+    const last = { input: "x", value: 2.5, source: "A", seq: end - 1, key: end };
+    const run = new Run(procedure, { delivery: new Delivery(policy, true, end - 1) });
+    run.offer(last);
+    const cp = JSON.parse(JSON.stringify(run.checkpoint()));
+    assert.deepEqual(cp.delivery.state.next, { A: end });
+    const resumed = restoreFromCheckpoint(cp);
+    resumed.start();
+    resumed.offer(last);
+    resumed.offer({ input: "x", value: -5, source: "B", seq: end - 1 });
+    assert.equal(resumed.delivery.duplicates, 1);
+    assert.deepEqual([resumed.t, resumed.state.llr, resumed.state.decision], [2, -3.5, "accept_h0"]);
+    cp.delivery.state.ahead = { A: [end] };
+    assert.throws(() => restoreFromCheckpoint(cp), IncompatibleCheckpoint);
+
+    const log = new ObservationLog(), rejected = new Run(procedure, { delivery: new Delivery(policy, true, end), log });
+    const invalid = { ...last, seq: end };
+    rejected.offerBatch([invalid, invalid, { ...invalid, source: "B", value: -5 }]);
+    assert.deepEqual([rejected.t, rejected.counters.invalid_skipped, rejected.delivery.pending()], [0, 3, 0]);
+    assert.deepEqual(rejected.delivery.state(), { next: {}, ahead: {}, duplicates: 0 });
+    assert.deepEqual([...log], []);
+    rejected.checkpoint();
+    const d = new Delivery(policy, true, end - 2);
+    assert.throws(() => d.push(invalid), RangeError);
+    assert.equal(d.pending(), 0);
+  }
+  const d = new Delivery("arrival", true, end - 2);
+  assert.throws(() => d.skip({ input: "x", value: 0, seq: end }), RangeError);
+  assert.throws(() => d.skipRange("x", end - 1, end + 2), RangeError);
+  d.skipRange("x", end - 1, end);
+  d.skip({ input: "x", value: 0, seq: end - 2 });
+  assert.deepEqual(d.positions(), { x: end });
+  assert.equal(new Delivery("arrival", true, -end).push({ input: "x", value: 0, seq: -end }).length, 1);
+});
+
+test("reusing an observation cannot change pending delivery, the log or a partial join", () => {
+  const topology = new KeyJoin(["x", "y"]);
+  const log = new ObservationLog();
+  const run = new Run(make(), { delivery: new Delivery("sequence"), topology, log });
+  const obs = { input: "x", value: { v: [5] }, key: 1, seq: 1 };
+  run.offer(obs);
+  obs.key = obs.seq = 0;
+  obs.value.v[0] = 0;
+  run.offer(obs);
+  obs.value.v[0] = -5;
+  assert.deepEqual([...log].map((o) => [o.seq, o.value]), [[0, { v: [0] }], [1, { v: [5] }]]);
+  assert.deepEqual(topology.state(), [[0, { x: { v: [0] } }], [1, { x: { v: [5] } }]]);
+});
+
+test("buffering preserves invalid numbers for validation at delivery", () => {
+  const run = new Run(make(), { topology: new KeyJoin(["x", "y"]), onInvalid: "raise" });
+  assert.throws(() => run.offer({ input: "x", value: { v: [NaN] }, key: 0 }), ContractViolation);
+});
+
+test("large binary64 observations reach a Gaussian SPRT through offer, step and log replay", () => {
+  const makeTest = () => new procedures.SPRT(new procedures.Gaussian(), 0, 1);
+  for (const value of [2 ** 53, 2 ** 53 + 2, 1e17, -1e17, 1e21]) {
+    const log = new ObservationLog(), live = new Run(makeTest(), { log });
+    const values = [0.5, value, value > 0 ? -5 : 5];
+    live.offerBatch(values.map((v, seq) => ({ input: "x", value: v, seq })));
+    assert.equal(live.t, 2);
+    assert.equal(live.counters.invalid_skipped, 0);
+    assert.equal(live.counters.after_terminal, 1);
+    assert.equal(live.state.decision, value > 0 ? "reject_h0" : "accept_h0");
+    assert.deepEqual([...log].map((o) => o.value), values);
+    const direct = new Run(makeTest()), replay = new Run(makeTest());
+    for (const x of values) direct.step({ x });
+    replay.offerBatch(log);
+    for (const run of [direct, replay]) {
+      assert.deepEqual(run.state, live.state);
+      assert.equal(run.historyDigest, live.historyDigest);
+    }
+  }
+});
+
+test("the integer limit applies to counts and identifiers, including in checkpoints", () => {
+  const integer = new InputContract("x", "integer"), binary = new InputContract("x", "binary");
+  for (const sign of [-1, 1]) {
+    integer.validate(sign * 2 ** 53);
+    for (const value of [sign * (2 ** 53 + 2), sign * 1e17, sign * 0.5, sign * Infinity, NaN]) {
+      assert.throws(() => integer.validate(value), ContractViolation);
+      assert.throws(() => binary.validate(value), ContractViolation);
+    }
+  }
+  new InputContract("x", "real", [2]).validate([1e17, -1e17]);
+  assert.throws(() => new InputContract("x", "real", [], 0, 1).validate(1e17), ContractViolation);
+  const value = { v: [1e17, -1e17] }, key = 2 ** 53;
+  const log = new ObservationLog(), run = new Run(make(), { topology: new KeyJoin(["x", "y"]), log });
+  run.offer({ input: "x", value, seq: 0, key });
+  run.offer({ input: "x", value, seq: 1e17, key: 1 });
+  run.offer({ input: "x", value, seq: 1, key: 1e17 });
+  assert.equal(run.counters.invalid_skipped, 2);
+  assert.equal([...log].length, 2); // invalid seq was never delivered
+  assert.deepEqual([...log][0].value, value);
+  const cp = JSON.parse(JSON.stringify(run.checkpoint()));
+  assert.deepEqual(restoreFromCheckpoint(cp, { log }).topology.state(), [[key, { x: value }]]);
+  for (const change of [
+    { t: 1e17 }, { counters: { invalid_skipped: 1e17 } }, { log: { ...cp.log, count: 1e17 } },
+    { state: { ...cp.state, n: 1e17 } }, { topology: { ...cp.topology, state: [[1e17, { x: value }]] } },
+    { delivery: { ...cp.delivery, state: { ...cp.delivery.state, next: { x: 1e17 } } } },
+  ]) assert.throws(() => restoreFromCheckpoint({ ...cp, ...change }, { log: null }), IncompatibleCheckpoint);
+});
+
+test("delivery snapshots adapter getters and preserves absent fields", () => {
+  class Adapter {
+    buffer = [5];
+    get input() { return "x"; }
+    get source() { return "sensor"; }
+    get seq() { return 1; }
+    get key() { return "a"; }
+    get time() { return 0; }
+    get value() { return this.buffer; }
+  }
+  const d = new Delivery("sequence");
+  const obs = new Adapter();
+  assert.deepEqual(d.push(obs), []);
+  obs.buffer[0] = -5;
+  const first = { input: "x", source: "sensor", seq: 0, value: 0 };
+  assert.deepEqual(d.push(first), [first, { input: "x", source: "sensor", seq: 1, key: "a", time: 0, value: [5] }]);
+  assert.deepEqual(new Delivery().push({ input: "x", value: 0 }), [{ input: "x", value: 0 }]);
+});
+
+test("sparse arrays are invalid and leave a replayable log marker", () => {
+  const v = [1, 2, 3];
+  delete v[1];
+  const obs = { input: "x", value: { v }, key: 0 };
+  const log = new ObservationLog();
+  const run = new Run(make(), { topology: new KeyJoin(["x", "y"]), onInvalid: "raise", log });
+  assert.throws(() => run.offer(obs), ContractViolation);
+  log.append(obs); // also exercise the log directly, without a delivery snapshot
+  const records = [...log];
+  assert.equal(records.length, 2);
+  for (const record of records) assert.ok(Object.hasOwn(record.value as object, "$unrecordable"));
 });
 
 test("topologies", () => {

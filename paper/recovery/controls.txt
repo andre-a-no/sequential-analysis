@@ -1,0 +1,38 @@
+A(key 2) = -5.0
+AABB [-5.0, 5.0] -5.5 accept_h0
+ABAB [-5.0, 5.0] -5.5 accept_h0
+ABBA [5.0, -5.0] 4.5 reject_h0
+BAAB [-5.0, 5.0] -5.5 accept_h0
+BABA [5.0, -5.0] 4.5 reject_h0
+BBAA [5.0, -5.0] 4.5 reject_h0
+A(key 2) = 5.0
+AABB [5.0, 5.0] 4.5 reject_h0
+ABAB [5.0, 5.0] 4.5 reject_h0
+ABBA [5.0, 5.0] 4.5 reject_h0
+BAAB [5.0, 5.0] 4.5 reject_h0
+BABA [5.0, 5.0] 4.5 reject_h0
+BBAA [5.0, 5.0] 4.5 reject_h0
+JSON object: first field by iteration
+live 1 -5.5 accept_h0
+JSON unsorted 1 -5.5 accept_h0
+save/load 1 -5.5 accept_h0
+replay 1 -5.5 accept_h0
+JSON object: explicit field
+live 1 4.5 reject_h0
+JSON unsorted 1 4.5 reject_h0
+save/load 1 4.5 reject_h0
+replay 1 4.5 reject_h0
+Two sources feeding the same input
+live A1 | A0 B0 2 4.5 reject_h0
+restore A1 A0 B0 2 4.5 reject_h0
+restore A0 A1 B0 2 4.5 reject_h0
+restore A0 B0 A1 2 -5.5 accept_h0
+upper t at return = 2 final t = 2 result = reject_h0 digest and RNG match, states and outputs pass
+lower t at return = 2 final t = 2 result = accept_h0 digest and RNG match, states and outputs pass
+gap t at return = 2 final t = 2 result = reject_h0 digest and RNG match, states and outputs pass
+gap_early t at return = 1 final t = 1 result = reject_h0 digest and RNG match, states and outputs pass
+particles t at return = 4 final t = 6 result = filter digest and RNG match, states and outputs pass
+value 5.0 Python 2 reject_h0 TS step after 2 inputs 2 invalid_skipped 0 hybrid 2 reject_h0 digest match True
+value 9007199254740992.0 Python 2 reject_h0 TS step after 2 inputs 2 invalid_skipped 0 hybrid 2 reject_h0 digest match True
+value 9007199254740994.0 Python 2 reject_h0 TS step after 2 inputs 2 invalid_skipped 0 hybrid 2 reject_h0 digest match True
+value 1e+17 Python 2 reject_h0 TS step after 2 inputs 2 invalid_skipped 0 hybrid 2 reject_h0 digest match True

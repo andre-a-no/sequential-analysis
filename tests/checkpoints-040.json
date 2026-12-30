@@ -1,0 +1,497 @@
+{
+  "local_level_kalman": {
+    "format": "sequential-analysis.checkpoint/2",
+    "run_id": "local_level_kalman",
+    "t": 348,
+    "terminal": false,
+    "procedure": {
+      "name": "local_level_kalman",
+      "version": "2",
+      "config": {
+        "q": 0.01,
+        "r": 1.0,
+        "m0": 0.0,
+        "p0": 1.0,
+        "control": false
+      }
+    },
+    "state": {
+      "n": 348,
+      "mean": 1.0665281873571453,
+      "var": 0.09512492197250398
+    },
+    "rng": null,
+    "topology": {
+      "spec": {
+        "type": "independent"
+      },
+      "state": null
+    },
+    "delivery": {
+      "spec": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "state": {
+        "next": {},
+        "ahead": {},
+        "duplicates": 0
+      }
+    },
+    "history_digest": "c7bbab7d7e2f0835770db81b1a5d2f29fd7583bd3853900331a1b23b3fd79e33",
+    "log": null,
+    "counters": {
+      "invalid_skipped": 0,
+      "invalid_streak": 0,
+      "after_terminal": 0,
+      "dropped_by_runtime": 0
+    },
+    "consumer_errors": [],
+    "provenance": {
+      "run_id": "local_level_kalman",
+      "created_at": 0.0,
+      "procedure": {
+        "name": "local_level_kalman",
+        "version": "2",
+        "config": {
+          "q": 0.01,
+          "r": 1.0,
+          "m0": 0.0,
+          "p0": 1.0,
+          "control": false
+        }
+      },
+      "inputs": {
+        "y": {
+          "name": "y",
+          "kind": "real",
+          "shape": [],
+          "lower": null,
+          "upper": null,
+          "unit": null
+        }
+      },
+      "topology": {
+        "type": "independent"
+      },
+      "delivery": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "seed": "13",
+      "initialized_from": "default",
+      "on_invalid": "skip",
+      "max_invalid_streak": null,
+      "sequential_analysis": "0.4.0",
+      "numerics": {
+        "float": "IEEE 754 binary64",
+        "summation": "Neumaier",
+        "python": "3.12.16",
+        "implementation": "CPython",
+        "numpy": null
+      },
+      "events": [
+        {
+          "event": "start",
+          "at": 0.0,
+          "t": 0,
+          "runtime": null
+        }
+      ]
+    }
+  },
+  "betting_confidence_sequence": {
+    "format": "sequential-analysis.checkpoint/2",
+    "run_id": "betting_confidence_sequence",
+    "t": 348,
+    "terminal": false,
+    "procedure": {
+      "name": "betting_confidence_sequence",
+      "version": "1",
+      "config": {
+        "lower": -5.0,
+        "upper": 3.0,
+        "alpha": 0.05,
+        "grid": 32,
+        "backend": "python",
+        "input": "y"
+      }
+    },
+    "state": {
+      "n": 348,
+      "total": 261.0,
+      "squares": 0.1026290392723719,
+      "log_up": [
+        325.61622160897343,
+        316.52028349931345,
+        307.16381999294407,
+        297.29343575829665,
+        286.95321131872436,
+        275.9196433047502,
+        263.642966289715,
+        248.56293186446754,
+        225.51330735725867,
+        197.35304796327526,
+        172.76003643723345,
+        151.04539123217276,
+        131.69587963064552,
+        114.31941530626783,
+        98.61011913492844,
+        84.32508666283218,
+        71.26845560081297,
+        59.28018728003896,
+        48.22798482357924,
+        38.00135360381697,
+        28.507158618824402,
+        19.666249171643155,
+        11.410858342400905,
+        3.682574047026854,
+        -3.5692620581817893,
+        -10.388831176088996,
+        -16.814864890241058,
+        -22.881479391847467,
+        -28.618858186466124,
+        -34.0538149213081,
+        -39.210260551431396,
+        -44.10959356242213
+      ],
+      "log_down": [
+        -162.4582509605899,
+        -160.1550367620906,
+        -157.71238580341625,
+        -155.117174521645,
+        -152.35457008538177,
+        -149.40774115115434,
+        -146.25750747487075,
+        -142.88191265367738,
+        -139.2556994457084,
+        -135.34966054261923,
+        -131.12982861703068,
+        -126.55645684153697,
+        -121.58272322707731,
+        -116.1530665189118,
+        -110.20102404511127,
+        -103.64638648269843,
+        -96.39140060059155,
+        -88.31562123008278,
+        -79.2688079430082,
+        -69.06092667589552,
+        -57.4477531250878,
+        -44.10959356242213,
+        -28.618858186466124,
+        -10.388831176088996,
+        10.83033180573338,
+        32.304701151940485,
+        52.810283401412704,
+        72.21054148272786,
+        90.57107971526447,
+        107.98744938916697,
+        124.4384195458444,
+        140.12999881659871
+      ],
+      "lower": 0.625,
+      "upper": 1.125
+    },
+    "rng": null,
+    "topology": {
+      "spec": {
+        "type": "independent"
+      },
+      "state": null
+    },
+    "delivery": {
+      "spec": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "state": {
+        "next": {},
+        "ahead": {},
+        "duplicates": 0
+      }
+    },
+    "history_digest": "a799b4cfa7909bb1dfcad31399ac02ed621bc8461146d332d4f5eb819b15feb3",
+    "log": null,
+    "counters": {
+      "invalid_skipped": 0,
+      "invalid_streak": 0,
+      "after_terminal": 0,
+      "dropped_by_runtime": 0
+    },
+    "consumer_errors": [],
+    "provenance": {
+      "run_id": "betting_confidence_sequence",
+      "created_at": 0.0,
+      "procedure": {
+        "name": "betting_confidence_sequence",
+        "version": "1",
+        "config": {
+          "lower": -5.0,
+          "upper": 3.0,
+          "alpha": 0.05,
+          "grid": 32,
+          "backend": "python",
+          "input": "y"
+        }
+      },
+      "inputs": {
+        "y": {
+          "name": "y",
+          "kind": "real",
+          "shape": [],
+          "lower": -5.0,
+          "upper": 3.0,
+          "unit": null
+        }
+      },
+      "topology": {
+        "type": "independent"
+      },
+      "delivery": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "seed": "13",
+      "initialized_from": "default",
+      "on_invalid": "skip",
+      "max_invalid_streak": null,
+      "sequential_analysis": "0.4.0",
+      "numerics": {
+        "float": "IEEE 754 binary64",
+        "summation": "Neumaier",
+        "python": "3.12.16",
+        "implementation": "CPython",
+        "numpy": null
+      },
+      "events": [
+        {
+          "event": "start",
+          "at": 0.0,
+          "t": 0,
+          "runtime": null
+        }
+      ]
+    }
+  },
+  "bounded_ab_test": {
+    "format": "sequential-analysis.checkpoint/2",
+    "run_id": "bounded_ab_test",
+    "t": 348,
+    "terminal": false,
+    "procedure": {
+      "name": "bounded_ab_test",
+      "version": "1",
+      "config": {
+        "lower": 0.0,
+        "upper": 1.0,
+        "allocation": 0.5,
+        "alpha": 0.05,
+        "effect0": 0.0,
+        "alternative": "two-sided",
+        "arms": [
+          1,
+          0
+        ],
+        "grid": 32,
+        "backend": "python",
+        "stop_on_reject": false,
+        "arm_input": "arm",
+        "input": "y"
+      }
+    },
+    "state": {
+      "n": 348,
+      "treated": 174,
+      "sum_treated": 130.5,
+      "sum_control": 43.5,
+      "cs": {
+        "n": 348,
+        "total": 261.0,
+        "squares": 0.1026290392723719,
+        "log_up": [
+          325.61622160897343,
+          316.52028349931345,
+          307.16381999294407,
+          297.29343575829665,
+          286.95321131872436,
+          275.9196433047502,
+          263.642966289715,
+          248.56293186446754,
+          225.51330735725867,
+          197.35304796327526,
+          172.76003643723345,
+          151.04539123217276,
+          131.69587963064552,
+          114.31941530626783,
+          98.61011913492844,
+          84.32508666283218,
+          71.26845560081297,
+          59.28018728003896,
+          48.22798482357924,
+          38.00135360381697,
+          28.507158618824402,
+          19.666249171643155,
+          11.410858342400905,
+          3.682574047026854,
+          -3.5692620581817893,
+          -10.388831176088996,
+          -16.814864890241058,
+          -22.881479391847467,
+          -28.618858186466124,
+          -34.0538149213081,
+          -39.210260551431396,
+          -44.10959356242213
+        ],
+        "log_down": [
+          -162.4582509605899,
+          -160.1550367620906,
+          -157.71238580341625,
+          -155.117174521645,
+          -152.35457008538177,
+          -149.40774115115434,
+          -146.25750747487075,
+          -142.88191265367738,
+          -139.2556994457084,
+          -135.34966054261923,
+          -131.12982861703068,
+          -126.55645684153697,
+          -121.58272322707731,
+          -116.1530665189118,
+          -110.20102404511127,
+          -103.64638648269843,
+          -96.39140060059155,
+          -88.31562123008278,
+          -79.2688079430082,
+          -69.06092667589552,
+          -57.4477531250878,
+          -44.10959356242213,
+          -28.618858186466124,
+          -10.388831176088996,
+          10.83033180573338,
+          32.304701151940485,
+          52.810283401412704,
+          72.21054148272786,
+          90.57107971526447,
+          107.98744938916697,
+          124.4384195458444,
+          140.12999881659871
+        ],
+        "lower": 0.40625,
+        "upper": 0.53125
+      },
+      "test": {
+        "n": 348,
+        "mean": 0.75,
+        "m2": 0.0,
+        "log_up": 77.4083394501785,
+        "log_down": 0.0,
+        "max_log_wealth": 76.71519226961856,
+        "ties": 0,
+        "decision": "reject_h0"
+      }
+    },
+    "rng": null,
+    "topology": {
+      "spec": {
+        "type": "independent"
+      },
+      "state": null
+    },
+    "delivery": {
+      "spec": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "state": {
+        "next": {},
+        "ahead": {},
+        "duplicates": 0
+      }
+    },
+    "history_digest": "cb3f640084d5cb030781585f4f1c99194ff35d662c0a53e635fca5abff548dbb",
+    "log": null,
+    "counters": {
+      "invalid_skipped": 0,
+      "invalid_streak": 0,
+      "after_terminal": 0,
+      "dropped_by_runtime": 0
+    },
+    "consumer_errors": [],
+    "provenance": {
+      "run_id": "bounded_ab_test",
+      "created_at": 0.0,
+      "procedure": {
+        "name": "bounded_ab_test",
+        "version": "1",
+        "config": {
+          "lower": 0.0,
+          "upper": 1.0,
+          "allocation": 0.5,
+          "alpha": 0.05,
+          "effect0": 0.0,
+          "alternative": "two-sided",
+          "arms": [
+            1,
+            0
+          ],
+          "grid": 32,
+          "backend": "python",
+          "stop_on_reject": false,
+          "arm_input": "arm",
+          "input": "y"
+        }
+      },
+      "inputs": {
+        "arm": {
+          "name": "arm",
+          "kind": "integer",
+          "shape": [],
+          "lower": 0,
+          "upper": null,
+          "unit": null
+        },
+        "y": {
+          "name": "y",
+          "kind": "real",
+          "shape": [],
+          "lower": 0.0,
+          "upper": 1.0,
+          "unit": null
+        }
+      },
+      "topology": {
+        "type": "independent"
+      },
+      "delivery": {
+        "policy": "arrival",
+        "dedup": true,
+        "start": 0
+      },
+      "seed": "13",
+      "initialized_from": "default",
+      "on_invalid": "skip",
+      "max_invalid_streak": null,
+      "sequential_analysis": "0.4.0",
+      "numerics": {
+        "float": "IEEE 754 binary64",
+        "summation": "Neumaier",
+        "python": "3.12.16",
+        "implementation": "CPython",
+        "numpy": null
+      },
+      "events": [
+        {
+          "event": "start",
+          "at": 0.0,
+          "t": 0,
+          "runtime": null
+        }
+      ]
+    }
+  }
+}

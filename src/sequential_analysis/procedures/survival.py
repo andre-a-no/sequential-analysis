@@ -140,11 +140,10 @@ interval spans the points not excluded, widened by one grid step on each
 side.  lower (upper) is None while the end of the grid is not excluded:
 the data do not yet bound the ratio within cs_range.  For every grid
 point theta_i, P(theta_i is ever excluded | theta = theta_i) <= alpha;
-between grid points the one-step widening is the same approximation as
-in BettingConfidenceSequence.  If every point is excluded (a <= alpha
-event, or the true ratio lies outside cs_range) the interval collapses to
-the least-excluded point and its neighbours.  The interval is two-sided
-at level alpha, whatever `alternative`.
+between grid points the one-step widening is an approximation.
+If every point is excluded (a <= alpha event, or the true ratio lies
+outside cs_range) the interval collapses to the least-excluded point
+and its neighbours.  The interval is two-sided at level alpha, whatever `alternative`.
 
 Cost per event (CPython, default grids): 65 logarithms for the test, 40 to
 55 µs; with the confidence sequence also 187 logarithms and exponentials

@@ -2,7 +2,7 @@
 
 Version 2 of the formats (`sequential-analysis.checkpoint/2`,
 `sequential-analysis.history/2`, `sequential-analysis.log/2`), as written
-by sequential-analysis 0.4.0 and its TypeScript executor (`ts/`).
+by sequential-analysis 0.5.0 and its TypeScript executor (`ts/`).
 
 This document is what another implementation needs to continue a run
 started by this one, or to hand one back: the shape of every stored value
@@ -20,16 +20,22 @@ as in RFC 2119.
 
 All stored values are JSON. Numbers are IEEE 754 binary64.
 
-* **Integers.** An integer must lie within ±2^53. Beyond that, binary64
-  no longer holds every integer, so such a value is refused rather than
-  rounded.
-* **Reading.** An integer literal beyond ±2^53 in stored JSON denotes the
-  binary64 number it writes, as `JSON.parse` reads it. ECMAScript's
-  `Number.prototype.toString`, and therefore canonical JSON and
-  `JSON.stringify`, writes the float 1e17 as `100000000000000000`. A
-  reader in a language with separate integers (Python's `json`) MUST read
-  such a literal as that float. The refusal above applies to integers
-  that are meant as integers: counts, sequence numbers, step counts.
+* **Integers.** Integer fields MUST be exact and lie in [−2^53, 2^53].
+  Numeric join keys can use both endpoints. Use a string for a wider
+  key. Observation sequence numbers have a stricter upper bound so that
+  their successor fits in the delivery position (sections 2 and 4).
+* **Real numbers.** A finite binary64 value may have an integral value
+  outside this range. A reader MUST accept it in a real field, subject
+  to the field's bounds. For example, ECMAScript's `JSON.stringify`
+  and canonical JSON write the real number `1e17` as `100000000000000000`.
+  The two spellings specify the same measurement and history digest.
+  This also applies to nested values in observations, logs and buffers.
+* **Reading.** The field or input contract determines the numeric domain.
+  A reader with separate integer and floating-point types MUST interpret
+  the large literal above as a float in a real field. The Python API
+  still refuses a native `int` outside the exact range. Pass a `float`
+  for a measurement when binary64 precision suffices. Adapters MUST
+  check integer identifiers before any conversion that could round them.
 * **Numbers in general.** NaN and the infinities have no JSON
   representation. A state or output that contains one is a numerical
   failure of the step (section 6).
@@ -61,11 +67,18 @@ An observation is what an adapter delivers.
 
 * **`source`** defaults to `input` when it is absent or empty.
 
+The runtime takes a snapshot of each observation, including nested
+arrays and objects, before buffering it. An adapter may reuse its
+buffer after `offer` returns, or when an asynchronous producer resumes
+after yielding the observation. The adapter must keep the observation
+stable during the handoff. Delivery, logging and topology all use the
+captured value.
+
 An observation that delivery cannot handle is invalid input (section 6)
 and is never delivered. That is the case when:
 
 * `input` or `source` is not a string; or
-* `seq` is neither null nor an integer within 2^53.
+* `seq` is neither null nor an integer in [−2^53, 2^53 − 1].
 
 A delivered observation that cannot be *recorded* exactly is also
 invalid input:
@@ -91,8 +104,8 @@ An input is valid when all of the following hold:
 * if the procedure has `joint_inputs`, every declared name is present;
 * every value is a finite number, or for `shape: [d]` an array of d
   finite numbers;
-* every number satisfies the kind: an integer value for `integer`, 0 or
-  1 for `binary`;
+* each scalar or vector element is a finite binary64 for `real`, an
+  integer in [−2^53, 2^53] for `integer`, or 0 or 1 for `binary`;
 * every number satisfies the inclusive bounds.
 
 Booleans and strings are not numbers.
@@ -105,8 +118,12 @@ A delivery spec is:
 {"policy": "arrival" | "sequence" | "strict", "dedup": bool, "start": int}
 ```
 
-Delivery keeps, per source, the next expected sequence number. The
-number starts at `start`.
+Delivery keeps a position per source, initially `start`. Both `start`
+and the stored position `next` lie in [−2^53, 2^53]. A position of 2^53
+means the source has exhausted its sequence numbers. Delivery MUST reject
+an observation with `seq` equal to 2^53 before buffering, deduplication
+or logging. The same upper bound of 2^53 − 1 applies to numbers in
+`ahead`, including on restore, and to individually skipped observations.
 
 * **arrival** delivers at once. With `dedup`, an observation whose `seq`
   is below the position, or among the numbers already delivered ahead
@@ -134,9 +151,10 @@ after a restore they must come again from the source.
 
 An implementation MAY let adapters declare sequence numbers that do not
 exist, such as Kafka offset gaps. In this implementation that is
-`Delivery.skip_range(source, first, stop)`. It moves the position past
-them. A declaration ahead of undelivered numbers is not part of the
-state.
+`Delivery.skip_range(source, first, stop)`. The range [first, stop)
+excludes `stop`. Both endpoints are positions, so `stop` can be 2^53.
+The position advances past a gap when it reaches it. A declaration ahead
+of undelivered numbers is not part of the state.
 
 ## 5. Topologies
 
@@ -369,6 +387,35 @@ A procedure is a name, a version and a config. Its transition F is
 fixed by them. A change to F that alters any output requires a new
 version.
 
+### Compatibility and migration from package 0.4
+
+| Version | What it identifies | Rule for continuing a run |
+|---|---|---|
+| Package | The code installed by the operator | Record the build and, for development snapshots, its commit. The provenance field `sequential_analysis` identifies the package that started the run. |
+| Procedure | The transition and its state semantics | Match the name, version and complete configuration, including nested procedures. |
+| Checkpoint | The envelope `sequential-analysis.checkpoint/2` | Apply all restore checks in section 8, including state and delivery validation. |
+| Group plan | The Python interchange format `sequential-analysis.group-plan/1` | Validate the saved plan and reuse its evaluated limits. The plan carries no run state. |
+
+For a fixed group design, call `freeze_group_plan` after planning and
+`load_group_plan` before the **first** run and each continuation. Both
+functions are in `sequential_analysis.plans`. Retain the plan alongside
+the checkpoint. For existing checkpoints, reconstruct the original
+procedure with its exact identity. Converting a legacy configuration
+to a new plan can change its identity. Never round a stored boundary to
+make the identity match.
+
+`betting_confidence_sequence` and `bounded_ab_test` moved from procedure
+version `1` to `2`. Version 1 stores wealth at cell midpoints. Version 2
+uses whole cells. A reader MUST refuse a version 1 state for version 2
+even when the envelope and all arguments match. Do not edit the version
+field. To recompute under version 2, preserve the old record and start a
+separate run from the first observation. Reproduce the original statistical
+inputs, including allocation probabilities where used. Do not repeat
+external actions during replay. If those inputs are unavailable, the old
+checkpoint alone cannot produce a version 2 state.
+
+### Conformance checks
+
 The state and output encodings of each procedure are those of the
 reference implementation. `conformance/procedures.json` pins them down:
 for each case, it holds:
@@ -397,7 +444,7 @@ In the TypeScript executor, 34 of the 108 cases agree bit for bit. The
 others differ in the last bits only: by at most 5e-14 relative, except
 in thirteen cases. Every such difference was traced to `Math.log`, `log1p`,
 `exp`, `expm1` or `cos` rounding differently from the C library. In
-six of the seven a small value is a difference of much larger terms,
+some cases a small value is a difference of much larger terms,
 so a last-bit difference in those terms is large relative to it: in
 `quantile_test` (1.6e-13) a log-evidence near zero is a difference of
 log-gamma terms of a few hundred; in `anytime_logrank_test_grow`

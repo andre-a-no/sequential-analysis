@@ -33,6 +33,7 @@ from sequential_analysis import (
 from sequential_analysis.procedures import (
     CUSUM,
     EMA,
+    REJECT_H0,
     SPRT,
     BootstrapParticleFilter,
     Gaussian,
@@ -238,6 +239,52 @@ class DeliveryPolicies(unittest.TestCase):
         self.assertEqual(self.delivered(e, [5, 2, 3, 4]), [2, 4])
         self.assertEqual(e.positions(), {"x": 6})
 
+    def test_last_sequence_number_leaves_an_exact_position_for_restore(self):
+        end = 2**53
+        procedure = SPRT(Gaussian(1.0), 0.0, 1.0)
+        for policy in ("arrival", "sequence", "strict"):
+            with self.subTest(policy=policy):
+                last = Observation("x", 2.5, source="A", seq=end - 1, key=end)
+                run = Run(procedure, delivery=Delivery(policy, start=end - 1))
+                run.offer(last)
+                cp = json.loads(json.dumps(run.checkpoint()))
+                self.assertEqual(cp["delivery"]["state"]["next"], {"A": end})
+                resumed = Run.restore(procedure, cp, delivery=Delivery(policy, start=end - 1))
+                resumed.start()
+                resumed.offer(last)
+                resumed.offer(Observation("x", -5.0, source="B", seq=end - 1))
+                self.assertEqual(resumed.delivery.duplicates, 1)
+                self.assertEqual((resumed.t, resumed.state.llr, resumed.state.decision), (2, -3.5, "accept_h0"))
+
+                log = ObservationLog()
+                run = Run(procedure, delivery=Delivery(policy, start=end), log=log)
+                invalid = Observation("x", 2.5, source="A", seq=end)
+                with self.assertLogs("sequential_analysis", "WARNING"):
+                    run.offer_batch([invalid, invalid, Observation("x", -5.0, source="B", seq=end)])
+                self.assertEqual((run.t, run.counters["invalid_skipped"], run.delivery.pending()), (0, 3, 0))
+                self.assertEqual(run.checkpoint()["delivery"]["state"], {"next": {}, "ahead": {}, "duplicates": 0})
+                self.assertEqual(list(log), [])
+
+    def test_sequence_limit_in_buffers_and_skipped_ranges(self):
+        end = 2**53
+        invalid = Observation("x", 0.0, seq=end)
+        for policy in ("arrival", "sequence", "strict"):
+            d = Delivery(policy, start=end - 2)
+            with self.assertRaises(ValueError):
+                d.push(invalid)
+            self.assertEqual((d.pending(), d.positions()), (0, {}))
+            with self.assertRaises(ValueError):
+                d.restore({"next": {"x": end - 2}, "ahead": {"x": [end]}, "duplicates": 0})
+        d = Delivery(start=end - 2)
+        with self.assertRaises(ValueError):
+            d.skip(invalid)
+        with self.assertRaises(ValueError):
+            d.skip_range("x", end - 1, end + 2)
+        d.skip_range("x", end - 1, end)
+        d.skip(Observation("x", 0.0, seq=end - 2))
+        self.assertEqual(d.positions(), {"x": end})
+        self.assertEqual(self.delivered(Delivery(start=-end), [-end]), [-end])
+
 
 class AsyncRuntime(unittest.TestCase):
     def test_blocking_backpressure_loses_nothing(self):
@@ -255,6 +302,37 @@ class AsyncRuntime(unittest.TestCase):
         asyncio.run(run_async(run, [burst()], maxsize=4, overflow="drop"))
         self.assertEqual(run.t, 4)
         self.assertEqual(run.counters["dropped_by_runtime"], 96)
+
+    def test_dropping_a_duplicate_does_not_skip_the_queued_original(self):
+        async def burst():
+            yield Observation("x", 1.0, seq=0)
+            yield Observation("x", 2.0, seq=0)
+
+        log = ObservationLog()
+        run = Run(EMA(0.5), log=log)
+        consumed = asyncio.run(run_async(run, [burst()], maxsize=1, overflow="drop"))
+        self.assertEqual((consumed, run.t, run.counters["dropped_by_runtime"]), (1, 1, 1))
+        self.assertEqual([(obs.seq, obs.value) for obs in log], [(0, 1.0)])
+        self.assertEqual(run.delivery.state(), {"next": {"x": 1}, "ahead": {}, "duplicates": 0})
+
+    def test_drops_respect_the_source_and_the_duplicate_policy(self):
+        async def burst():
+            yield Observation("x", 1.0, source="a", seq=0)
+            yield Observation("x", 2.0, source="a", seq=0)
+            yield Observation("x", 3.0, source="a", seq=0)  # dropped copy of a queued observation
+            yield Observation("x", 4.0, source="b", seq=0)  # same number, different source
+            yield Observation("x", 5.0, source="a", seq=1)  # same source, different number
+
+        for dedup, expected in ((True, [1.0]), (False, [1.0, 2.0])):
+            with self.subTest(dedup=dedup):
+                log = ObservationLog()
+                run = Run(EMA(0.5), delivery=Delivery("arrival", dedup=dedup), log=log)
+                consumed = asyncio.run(run_async(run, [burst()], maxsize=2, overflow="drop"))
+                self.assertEqual((consumed, run.counters["dropped_by_runtime"]), (2, 3))
+                self.assertEqual([obs.value for obs in log], expected)
+                self.assertEqual(run.delivery.duplicates, int(dedup))
+                self.assertEqual(run.delivery.positions(), {"a": 2, "b": 1})
+                self.assertEqual(run.delivery.state()["ahead"], {})
 
     def test_stops_acquisition_after_a_decision(self):
         run = Run(SPRT(Gaussian(1.0), 0.0, 1.0))
@@ -421,6 +499,39 @@ class ReviewRegressions(unittest.TestCase):
             run.offer(Observation("x", 10**400, seq=0))
         self.assertEqual((run.status, run.counters["invalid_skipped"]), (RunStatus.RUNNING, 1))
 
+    def test_large_reals_and_integer_fields_have_different_domains(self):
+        for value in (1e17, -1e17, float(2**53 + 2)):
+            InputContract("x", shape=(1,)).validate([value])
+            for kind in ("integer", "binary"):
+                with self.subTest(value=value, kind=kind), self.assertRaises(ContractViolation):
+                    InputContract("x", kind).validate(value)
+        InputContract("x", "integer", shape=(2,)).validate([2**53, -(2.0**53)])
+        with self.assertRaises(ContractViolation):
+            InputContract("x").validate(2**53 + 1)  # an exact Python int cannot be silently rounded
+
+    def test_observation_json_converts_nested_reals_but_preserves_identifiers(self):
+        from sequential_analysis.canonical import canonical_json
+
+        payload = {"v": [1e17 + 16, -1e17]}
+        row = Observation("x", payload, seq=0, key=2**53, time=1e17)
+        parsed = json.loads(canonical_json(row.to_json()))
+        obs = Observation.from_json(parsed)
+        self.assertEqual(obs, row)
+        self.assertIs(type(obs.value["v"][0]), float)
+        self.assertIs(type(obs.time), float)
+        for field in ("seq", "key"):
+            obs = Observation.from_json({**parsed, field: 2**53 + 1})
+            self.assertEqual(getattr(obs, field), 2**53 + 1)
+            run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), on_invalid="raise")
+            with self.subTest(field=field), self.assertRaisesRegex(ContractViolation, "2\\*\\*53"):
+                run.offer(obs)
+        run = Run(EMA(0.5), topology=KeyJoin(("x", "y")))
+        run.offer(row)
+        cp = run.checkpoint()
+        cp["topology"]["state"][0][0] = 2**53 + 1
+        with self.assertRaises(IncompatibleCheckpoint):
+            Run.restore(EMA(0.5), cp, topology=KeyJoin(("x", "y")))
+
     def test_the_log_replays_invalid_and_integral_values_exactly(self):
         values = [1.0, float("nan"), 1e17, 2**60, float("inf"), 2.5]
         if numpy is not None:
@@ -569,6 +680,67 @@ class SecondReviewRegressions(unittest.TestCase):
         checkpoint = run.checkpoint()
         value[0] = 99.0  # the caller reuses its buffer
         Run.restore(MeanDifference(), checkpoint, topology=PositionalPair(("a", "b")), log=log)
+
+
+class ObservationOwnership(unittest.TestCase):
+    def test_buffer_reuse_preserves_the_live_restored_and_replayed_decision(self):
+        def procedure():
+            return SPRT(Gaussian(1.0), 0.0, 1.0)
+
+        def topology():
+            return PositionalPair(("a", "b")).map(lambda row: {"x": row["a"]["v"][0] - row["b"]}, "delta")
+
+        log = ObservationLog()
+        live = Run(procedure(), topology=topology(), log=log)
+        buffer = {"v": [5.0]}
+        live.offer(Observation("a", buffer, seq=0))
+        checkpoint = live.checkpoint()
+        buffer["v"][0] = -5.0  # would reverse the decision if read when b arrives
+        partner = Observation("b", 0.0, seq=0)
+        live.offer(partner)
+
+        restored = Run.restore(procedure(), checkpoint, topology=topology(), log=None)
+        restored.start()
+        restored.offer(partner)
+        replayed = Run(procedure(), topology=topology())
+        run_sync(replayed, log)
+        self.assertEqual((live.state.decision, live.state.llr), (REJECT_H0, 4.5))
+        for run in (restored, replayed):
+            self.assertEqual(run.state, live.state)
+            self.assertEqual(run.history_digest, live.history_digest)
+
+    def test_sequence_gap_preserves_the_value_until_logging(self):
+        log = ObservationLog()
+        run = Run(EMA(0.5), delivery=Delivery("sequence"), topology=KeyJoin(("x", "y")), log=log)
+        buffer = [1.0]
+        run.offer(Observation("x", buffer, key=1, seq=1))
+        buffer[0] = 0.0
+        run.offer(Observation("x", buffer, key=0, seq=0))
+        self.assertEqual([obs.value for obs in log], [[0.0], [1.0]])
+
+    def test_a_log_reader_cannot_change_a_later_replay(self):
+        log = ObservationLog()
+        log.append(Observation("x", {"v": [5.0]}, seq=0))
+        next(iter(log)).value["v"][0] = -5.0
+        self.assertEqual(next(replay(log)).value, {"v": [5.0]})
+
+    def test_async_queue_captures_each_yield(self):
+        async def producer():
+            buffer = [0.0]
+            for i in range(3):
+                buffer[0] = float(i)
+                yield Observation("x", buffer, key=i, seq=i)
+
+        for overflow in ("block", "drop"):
+            log = ObservationLog()
+            run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), log=log)
+            asyncio.run(run_async(run, [producer()], overflow=overflow))
+            self.assertEqual([obs.value for obs in log], [[0.0], [1.0], [2.0]])
+
+    def test_buffering_does_not_convert_a_tuple_into_a_valid_array(self):
+        run = Run(EMA(0.5), topology=KeyJoin(("x", "y")), on_invalid="raise")
+        with self.assertRaises(ContractViolation):
+            run.offer(Observation("x", {"v": (1.0,)}, key=0))
 
 
 class ThirdReviewRegressions(unittest.TestCase):

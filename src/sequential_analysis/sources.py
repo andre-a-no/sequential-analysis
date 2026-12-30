@@ -20,7 +20,6 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from itertools import zip_longest
 from typing import Any, cast
 
-from .canonical import loads
 from .core import UNRECORDABLE, Observation, recording_problem
 from .delivery import Delivery
 from .errors import IncompatibleCheckpoint
@@ -131,6 +130,30 @@ def skip_to(source: Iterable[Observation], positions: Mapping[str, int] | Delive
     arrival policy, the observations delivered ahead of a gap.  A bare
     mapping of positions only knows the next sequence number per source.
 
+    When the order between sources matters, keep a replayable stream of
+    the original arrivals. With sequence delivery, replay it from far
+    enough back to include every observation held at the checkpoint.
+    Neither the checkpoint nor the delivered observation log contains
+    those values at that point. For example, A1 is waiting for A0 here:
+
+    >>> from sequential_analysis import Delivery, Observation, Run, run_sync
+    >>> from sequential_analysis.procedures import SPRT, Gaussian
+    >>> arrivals = [Observation("x", 5.0, source="A", seq=1),
+    ...             Observation("x", 0.5, source="A", seq=0),
+    ...             Observation("x", -5.0, source="B", seq=0)]
+    >>> test = SPRT(Gaussian(1.0), 0.0, 1.0)
+    >>> run = Run(test, delivery=Delivery("sequence"))
+    >>> run.offer(arrivals[0])
+    []
+    >>> resumed = Run.restore(test, run.checkpoint(), delivery=Delivery("sequence"))
+    >>> run_sync(resumed, skip_to(arrivals, resumed.delivery))
+    2
+    >>> resumed.state.decision
+    'reject_h0'
+
+    Offering A0 releases A0 and A1 together. Merging the sources again
+    as A0, B0, A1 would give the opposite decision before A1 arrives.
+
     Observations without a sequence number cannot be recognised and are
     always passed on.  Under the arrival policy without deduplication, a
     sequence number delivered before the checkpoint and sent again after
@@ -191,7 +214,6 @@ class ObservationLog:
     def __init__(self, path: str | os.PathLike[str] | None = None, *, sync: str = "flush"):
         self.path = None if path is None else os.path.abspath(os.fspath(path))
         self._file = None if self.path is None else AppendFile(self.path, sync)
-        self._items: list[Observation] = []
         self._memory: list[bytes] = []  # the lines of an in-memory log, as they were chained
         self._position: dict | None = None  # computed lazily for an existing file
 
@@ -254,7 +276,7 @@ class ObservationLog:
 
     def is_empty(self) -> bool:
         if self.path is None:
-            return not self._items
+            return not self._memory
         return not os.path.exists(self.path) or os.path.getsize(self.path) == 0
 
     @property
@@ -300,7 +322,6 @@ class ObservationLog:
         discarded = self.verify(state)
         count, offset, digest = int(state["count"]), int(state["offset"]), state["digest"]
         if self.path is None:
-            del self._items[count:]
             del self._memory[count:]
         elif os.path.exists(self.path) and os.path.getsize(self.path) > offset:
             self.close()
@@ -316,8 +337,6 @@ class ObservationLog:
         position = self._scan()
         line = self._line(obs)
         if self._file is None:
-            # keep what was recorded, not the caller's object, which may change later
-            self._items.append(Observation.from_json(json.loads(line)))
             self._memory.append(line)
         else:
             self._file.write(line)
@@ -327,12 +346,14 @@ class ObservationLog:
 
     def __iter__(self) -> Iterator[Observation]:
         if self.path is None:
-            yield from list(self._items)
+            # Each reader gets fresh values decoded from the bytes covered by the digest.
+            for record in list(self._memory):
+                yield Observation.from_json(json.loads(record))
         else:
             with open(self.path, encoding="utf-8") as f:
                 for line in f:
                     if line.strip():
-                        yield Observation.from_json(loads(line))  # numbers as binary64 (SPEC 1)
+                        yield Observation.from_json(json.loads(line))
 
 
 def replay(log) -> Iterator[Observation]:
