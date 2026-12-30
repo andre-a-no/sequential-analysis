@@ -615,7 +615,7 @@ type BoundedABState = {
 /** Exact anytime-valid confidence sequence and test for an effect on a bounded metric (Python's BoundedABTest). */
 export class BoundedABTest extends BaseProcedure {
   readonly name = "bounded_ab_test";
-  readonly version = "1";
+  readonly version = "2";  // The embedded confidence sequence now stores cell endpoint wealths.
   readonly eValueField = "log_e_value";
   readonly backend = "python";
   readonly arms: [number, number];
@@ -801,4 +801,4 @@ export class BoundedABTest extends BaseProcedure {
   }
 }
 
-register("bounded_ab_test", "1", (c) => BoundedABTest.fromConfig(c));
+register("bounded_ab_test", "2", (c) => BoundedABTest.fromConfig(c));

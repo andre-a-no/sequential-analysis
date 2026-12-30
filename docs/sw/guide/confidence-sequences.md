@@ -79,7 +79,7 @@ print(f"confidence sequence misses the truth at some n in {sum(map(sequence_ever
 ```
 
 ```text
-confidence sequence misses the truth at some n in 1% of runs
+confidence sequence misses the truth at some n in 0% of runs
 ```
 
 ## Wastani wa kati wa muda wa kuchelewa, bila dhana yoyote

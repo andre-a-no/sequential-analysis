@@ -84,7 +84,7 @@ print(f"after {out.n} users: mean revenue {out.means[0]:.2f} (treatment) vs {out
 ```
 
 ```text
-after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.30, 1.30]
+after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.40, 1.40]
 ```
 
 이 구간은 마지막 시점뿐 아니라 20,000번의 모든 확인 시점에서 동시에

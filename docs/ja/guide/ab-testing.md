@@ -73,7 +73,7 @@ print(f"after {out.n} users: mean revenue {out.means[0]:.2f} (treatment) vs {out
 ```
 
 ```text
-after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.30, 1.30]
+after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.40, 1.40]
 ```
 
 この区間は最後の時点だけでなく、20,000 回の確認のすべてで同時に成り立ちます。ここではまだ 0 を含んでいます。これほどノイズの大きい指標では、20,000 人では約 0.5 の上昇を確認するのに足りないため、実験は続きます。

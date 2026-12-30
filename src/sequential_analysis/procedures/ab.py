@@ -638,11 +638,11 @@ class BoundedABTest(Procedure):
     (2 floor).  The sequence and the test stay exact.
 
     Cost per step (PERFORMANCE.md): that of BettingConfidenceSequence on
-    `grid` points: 0.14 ms with numpy, 0.5 to 0.7 ms in Python for grid=1000.
+    `grid` cells: 0.14 ms with numpy, 0.5 to 0.7 ms in Python for grid=1000.
     """
 
     name = "bounded_ab_test"
-    version = "1"
+    version = "2"  # the nested confidence sequence stores cell endpoint wealths
     guarantee = "exact"
     e_value_field = "log_e_value"
 

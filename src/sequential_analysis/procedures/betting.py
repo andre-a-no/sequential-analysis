@@ -25,7 +25,7 @@ smaller one (c = 1/2), so that the wealth stays positive.  A two-sided
 test averages the two one-sided wealth processes.
 
 Cost per step (PERFORMANCE.md): the tests take 3 µs and a constant state;
-BettingConfidenceSequence updates two wealths per grid point, 0.2 ms with
+BettingConfidenceSequence updates two wealths per grid cell, 0.2 ms with
 numpy and 0.5 ms in Python for grid=1000, and checkpoints 40 kB.
 """
 from __future__ import annotations
@@ -246,8 +246,8 @@ class BettingCSState:
     n: int = 0
     total: float = 0.0  # sum of the scaled observations
     squares: float = 0.0  # sum of (y_i - predicted mean_i)^2, for the plug-in variance
-    log_up: tuple[float, ...] = ()  # log wealth on "the mean is above m", per grid point
-    log_down: tuple[float, ...] = ()
+    log_up: tuple[float, ...] = ()  # one log wealth per cell, betting up at the right endpoint
+    log_down: tuple[float, ...] = ()  # betting down at the left endpoint
     lower: float | None = None  # running intersection, in the units of the data
     upper: float | None = None
 
@@ -263,26 +263,33 @@ class BettingCSOutput:
 class BettingConfidenceSequence(Procedure):
     """Confidence sequence for the mean of observations bounded in [lower, upper] (Waudby-Smith and Ramdas 2024).
 
-    Exact, for every distribution on [lower, upper] and for dependent data
-    with a constant conditional mean: with probability at least 1 - alpha
-    the interval contains the mean at every n simultaneously.  For each
-    candidate mean m on a grid the hedged capital process
+    For bounded data with a constant conditional mean, the interval
+    covers that mean at all times with probability at least 1 - alpha.
+    This is an exact-arithmetic guarantee. Both backends use floating
+    point. Set lower=0 and upper=1 for a conversion rate.
 
-        K_n(m) = (prod (1 + l_i^+ (y_i - m)) + prod (1 - l_i^- (y_i - m))) / 2
+    On the unit scale the predictable stake lambda_i is common to all
+    candidate means m. The two products start at one and use factors
 
-    is kept, with the predictable plug-in stakes
-    l_i = sqrt(2 log(2/alpha) / (s2_{i-1} i log(1 + i))), truncated at
-    c/m and c/(1 - m) (c = 1/2); m is excluded once K_n(m) >= 1/alpha.  The
-    interval spans the grid points not excluded, widened by one grid step
-    on each side, and is intersected over time.  These are the tightest
-    known confidence sequences for bounded data; for a conversion rate
-    use lower = 0, upper = 1.
+        K+ : 1 + min(lambda_i, 0.5/m) (y_i - m)
+        K- : 1 - min(lambda_i, 0.5/(1-m)) (y_i - m).
 
-    The state holds two log-wealths per grid point (`grid`, default 1000).
+    A cap with zero denominator is infinite. The plus factor is
+    nonincreasing in m (on its capped branch it is
+    0.5 + y_i/(2m)). The minus factor is nondecreasing by symmetry. Thus for
+    every m in a closed cell [l, r] the mixture (K+(m) + K-(m))/2 is
+    at least (K+(r) + K-(l))/2. Discard a cell only if this lower
+    bound reaches 1/alpha. At the true mean the mixture is a mean-one
+    martingale, so Ville's inequality protects its cell at all times.
+
+    Intersect the hull of surviving cells with the previous interval.
+    An empty intersection leaves that interval unchanged. This fallback
+    is never needed on the simultaneous coverage event. The state holds
+    two log wealths per cell (grid defaults to 1000).
     """
 
     name = "betting_confidence_sequence"
-    version = "1"
+    version = "2"  # version 1 stored both log wealths at the midpoint
     guarantee = "exact"
 
     def __init__(
@@ -297,9 +304,9 @@ class BettingConfidenceSequence(Procedure):
             raise ValueError("grid must be an int, at least 10")
         self.lower, self.upper, self.alpha = float(lower), float(upper), float(alpha)
         self.grid, self.input = grid, input
-        self._points = tuple((j + 0.5) / grid for j in range(grid))  # candidate means of the scaled data
-        self._log_level = math.log(1.0 / self.alpha)
-        self._c = math.log(2.0 / self.alpha)
+        self._edges = tuple(j / grid for j in range(grid + 1))
+        self._log_level = -math.log(self.alpha)
+        self._c = _LOG2 + self._log_level
         self.backend = _backend.resolve(backend)
 
     def config(self) -> dict:
@@ -314,36 +321,52 @@ class BettingConfidenceSequence(Procedure):
         return BettingCSState(log_up=zeros, log_down=zeros)
 
     def _scale(self, y: float) -> float:
-        return self.lower + y * (self.upper - self.lower)
+        # In floating point lower + (upper - lower) need not equal upper.
+        if y <= 0.0:
+            return self.lower
+        if y >= 1.0:
+            return self.upper
+        width = self.upper - self.lower
+        value = self.lower + y * width if math.isfinite(width) else (1.0 - y) * self.lower + y * self.upper
+        return max(self.lower, min(self.upper, value))
 
     def step(self, state: BettingCSState, x, rng=None):
-        y = (x[self.input] - self.lower) / (self.upper - self.lower)
+        value, width = x[self.input], self.upper - self.lower
+        if math.isfinite(width):
+            y = (value - self.lower) / width
+        else:  # finite bounds can have an overflowing difference
+            y = (value / 2 - self.lower / 2) / (self.upper / 2 - self.lower / 2)
         i = state.n + 1
-        mu = (0.5 + state.total) / i  # predictable estimates, shrunk towards 1/2 and 1/4
+        mu = (0.5 + state.total) / i
         s2 = (0.25 + state.squares) / i
         stake = math.sqrt(2.0 * self._c / (s2 * i * math.log1p(i)))
+        # Every right endpoint is positive and every left endpoint is below one.
         if self.backend == "numpy":
             np = _backend.np
-            m = np.array(self._points)
-            up_a = np.array(state.log_up) + np.log1p(np.minimum(stake, _TRUNCATION / m) * (y - m))
-            down_a = np.array(state.log_down) + np.log1p(-np.minimum(stake, _TRUNCATION / (1.0 - m)) * (y - m))
-            kept = m[np.logaddexp(up_a, down_a) - _LOG2 < self._log_level].tolist()
+            edges = np.asarray(self._edges)
+            left, right = edges[:-1], edges[1:]
+            up_a = np.array(state.log_up) + np.log1p(np.minimum(stake, _TRUNCATION / right) * (y - right))
+            down_a = np.array(state.log_down) + np.log1p(np.minimum(stake, _TRUNCATION / (1.0 - left)) * (left - y))
+            kept = np.flatnonzero(np.logaddexp(up_a, down_a) - _LOG2 < self._log_level).tolist()
             log_up, log_down = up_a.tolist(), down_a.tolist()
         else:
             log_up, log_down, kept = [], [], []
-            for j, mj in enumerate(self._points):
-                up = state.log_up[j] + math.log1p(min(stake, _TRUNCATION / mj) * (y - mj))
-                down = state.log_down[j] + math.log1p(-min(stake, _TRUNCATION / (1.0 - mj)) * (y - mj))
+            for j in range(self.grid):
+                left_edge, right_edge = self._edges[j], self._edges[j + 1]
+                up = state.log_up[j] + math.log1p(min(stake, _TRUNCATION / right_edge) * (y - right_edge))
+                down = state.log_down[j] + math.log1p(min(stake, _TRUNCATION / (1.0 - left_edge)) * (left_edge - y))
                 log_up.append(up)
                 log_down.append(down)
                 if _log_add(up, down) - _LOG2 < self._log_level:
-                    kept.append(mj)
-        step_size = 1.0 / self.grid
-        lo = max(0.0, kept[0] - step_size) if kept else mu
-        hi = min(1.0, kept[-1] + step_size) if kept else mu
-        lo, hi = self._scale(lo), self._scale(hi)
-        if state.lower is not None and state.upper is not None:
-            lo, hi = max(lo, state.lower), min(hi, state.upper)
+                    kept.append(j)
+
+        lo = self.lower if state.lower is None else state.lower
+        hi = self.upper if state.upper is None else state.upper
+        if kept:
+            floor = max(lo, self._scale(self._edges[kept[0]]))
+            ceiling = min(hi, self._scale(self._edges[kept[-1] + 1]))
+            if floor <= ceiling:
+                lo, hi = floor, ceiling
         total = state.total + y
         new = BettingCSState(i, total, state.squares + (y - mu) ** 2, tuple(log_up), tuple(log_down), lo, hi)
         return new, BettingCSOutput(i, self._scale(total / i), lo, hi)
@@ -354,6 +377,11 @@ class BettingConfidenceSequence(Procedure):
 
     def decode_state(self, data) -> BettingCSState:
         state = decode_fields(BettingCSState, data)
-        require_state(len(state.log_up) == len(state.log_down) == self.grid, "one wealth per grid point")
-        require_state(state.squares >= 0 and 0 <= state.total <= state.n, "running sums out of range")
+        require_state(len(state.log_up) == len(state.log_down) == self.grid, "two wealths per grid cell")
+        require_state(0 <= state.squares <= state.n and 0 <= state.total <= state.n, "running sums out of range")
+        if state.n == 0:
+            require_state(state == self.initial_state(), "invalid initial confidence sequence state")
+        else:
+            require_state(state.lower is not None and state.upper is not None
+                          and self.lower <= state.lower <= state.upper <= self.upper, "invalid confidence interval")
         return state
