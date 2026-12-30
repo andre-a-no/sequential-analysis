@@ -12,7 +12,7 @@ import math
 import random
 import unittest
 
-from sequential_analysis import Run
+from sequential_analysis import IncompatibleCheckpoint, Run, backend
 from sequential_analysis.procedures import (
     AsymptoticConfidenceSequence,
     BettingConfidenceSequence,
@@ -162,6 +162,65 @@ class Means(unittest.TestCase):
             self.assertEqual(out.lower is None, n < 50)
         make = lambda: AsymptoticConfidenceSequence(start=100)
         self.assertLessEqual(ever_misses(make, lambda r: r.gauss(0, 1), 600, 100, 0.0), 0.1)
+
+    def test_betting_sequence_covers_cell_edges_and_interiors(self):
+        # The old 32 midpoints all fail the threshold on observation 349 for x=1.
+        for engine in ("python", "numpy") if backend.np is not None else ("python",):
+            proc = BettingConfidenceSequence(-5.0, 3.0, grid=32, backend=engine)
+            for x in (-5.0, 1.0, 1.0625, 3.0):
+                with self.subTest(backend=engine, value=x):
+                    state = proc.initial_state()
+                    for i in range(1, 1001):
+                        state, out = proc.step(state, {"x": x})
+                        self.assertTrue(out.lower <= x <= out.upper, (i, out))
+                    self.assertLessEqual(out.upper - out.lower, 0.5)
+
+    def test_betting_cell_inversion(self):
+        # On x=1 the stake is 4. The first two cell bounds are 2.55 and 1.75.
+        # Only [0, 0.1] is excluded at threshold 2. The x=0 case is its reflection.
+        proc = BettingConfidenceSequence(alpha=0.5, grid=10, backend="python")
+        for x, expected in ((1.0, (0.1, 1.0)), (0.0, (0.0, 0.9))):
+            _, out = proc.step(proc.initial_state(), {"x": x})
+            self.assertEqual((out.lower, out.upper), expected)
+
+    def test_betting_sequence_preserves_declared_endpoints(self):
+        for lo, hi in ((-1.0, 0.2), (-1e308, 1e308)):
+            proc = BettingConfidenceSequence(lo, hi, grid=20)
+            for x in (lo, hi):
+                _, out = proc.step(proc.initial_state(), {"x": x})
+                self.assertEqual(out.mean, x)
+                self.assertTrue(lo <= out.lower <= x <= out.upper <= hi)
+
+    def test_betting_sequence_keeps_last_interval_on_empty_intersection(self):
+        # This change violates the constant-mean assumption. Test output semantics only.
+        proc = BettingConfidenceSequence(-5, 3, grid=32, backend="python")
+        state = proc.initial_state()
+        lo, hi = -5.0, 3.0
+        for x in [-5.0] * 100 + [3.0] * 200:
+            state, out = proc.step(state, {"x": x})
+            self.assertTrue(lo <= out.lower <= out.upper <= hi)
+            lo, hi = out.lower, out.upper
+
+    def test_betting_checkpoint_distinguishes_midpoints_from_cells(self):
+        proc = BettingConfidenceSequence(-5, 3, grid=32)
+        run = Run(proc)
+        for _ in range(348):
+            run.step({"x": 1.0})
+        checkpoint = run.checkpoint()
+        restored = Run.restore(proc, checkpoint)
+        restored.start()
+        self.assertEqual(restored.step({"x": 1.0}).output, run.step({"x": 1.0}).output)
+        checkpoint["procedure"]["version"] = "1"
+        with self.assertRaises(IncompatibleCheckpoint):
+            Run.restore(proc, checkpoint)
+        empty = proc.encode_state(proc.initial_state())
+        empty["log_up"][1] = 2.0
+        with self.assertRaises(ValueError):
+            proc.decode_state(empty)
+        data = proc.encode_state(run.state)
+        for bounds in ((None, 1.0), (1.0, None), (2.0, 1.0), (-6.0, 3.0), (-5.0, 4.0)):
+            with self.assertRaises(ValueError):
+                proc.decode_state(dict(data, lower=bounds[0], upper=bounds[1]))
 
     def test_betting_sequence_for_a_conversion_rate(self):
         make = lambda: BettingConfidenceSequence(grid=200)

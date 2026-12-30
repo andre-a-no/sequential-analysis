@@ -18,7 +18,7 @@ import random
 import unittest
 from fractions import Fraction
 
-from sequential_analysis import KeyJoin, Run, run_sync
+from sequential_analysis import IncompatibleCheckpoint, KeyJoin, Run, run_sync
 from sequential_analysis._compat import zip_strict
 from sequential_analysis.procedures import (
     ABTest,
@@ -341,6 +341,24 @@ class ABTestTests(unittest.TestCase):
 
 
 class BoundedABTests(unittest.TestCase):
+    def test_constant_effect_on_a_cell_boundary(self):
+        # Both outcomes give the same inverse-probability score, irrespective of assignment.
+        for adaptive in (False, True):
+            kwargs = {"propensity_input": "p", "floor": 0.5} if adaptive else {}
+            proc = BoundedABTest(grid=32, backend="python", **kwargs)
+            run = Run(proc)
+            for i in range(400):
+                row = {"arm": i % 2, "y": 0.75 if i % 2 else 0.25}
+                if adaptive:
+                    row["p"] = [0.5, 0.5]
+                out = run.step(row).output
+                self.assertTrue(out.lower <= 0.5 <= out.upper, (adaptive, out))
+            checkpoint = run.checkpoint()
+            self.assertEqual(Run.restore(proc, checkpoint).state, run.state)
+            checkpoint["procedure"]["version"] = "1"
+            with self.assertRaises(IncompatibleCheckpoint):
+                Run.restore(proc, checkpoint)
+
     @staticmethod
     def units(n, seed, allocation=0.5, treat=(2.0, 5.0), control=(2.0, 5.0)):
         """Outcomes in [0, 1] from Beta distributions: skewed, not normal."""
