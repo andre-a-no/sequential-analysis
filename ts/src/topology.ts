@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Novikov Laboratories LLC (Kazan, Tatarstan, Russian Federation)
 // Commercial licenses for use outside the AGPL: see COMMERCIAL.md
 // Data topology: how observations become statistical inputs (SPEC.md, "Topologies").
-import type { Json } from "./canonical.js";
+import { exactInt, type Json } from "./canonical.js";
 import type { StatInput } from "./contracts.js";
 import { ContractViolation, OrderingError } from "./errors.js";
 import { complete, type Observation } from "./observation.js";
@@ -86,7 +86,7 @@ export class KeyJoin extends Buffered implements Topology {
   push(obs: Observation): StatInput[] {
     this.check(obs);
     const key = complete(obs).key;
-    if (typeof key !== "string" && typeof key !== "number")
+    if (typeof key !== "string" && !exactInt(key))
       throw new ContractViolation(`key join needs a str or int key on every observation, got ${JSON.stringify(key)}`);
     let row = this.partial.get(key);
     if (!row) this.partial.set(key, (row = {}));
@@ -100,7 +100,10 @@ export class KeyJoin extends Buffered implements Topology {
     return [...this.partial].map(([k, row]) => [k, { ...row }]);
   }
   restore(state: Json): void {
-    this.partial = new Map((state as [string | number, Record<string, Json>][]).map(([k, row]) => [k, { ...row }]));
+    this.partial = new Map((state as [string | number, Record<string, Json>][]).map(([k, row]) => {
+      if (typeof k !== "string" && !exactInt(k)) throw new Error("join key must be a string or an integer within 2**53");
+      return [k, { ...row }];
+    }));
   }
 }
 
@@ -157,6 +160,7 @@ export class TimeAlign extends Buffered implements Topology {
   }
   restore(state: Json): void {
     const s = state as { queues: Record<string, [number, Json][]>; last: Record<string, number | null>; unmatched: number };
+    if (!exactInt(s.unmatched) || s.unmatched < 0) throw new Error("unmatched must be a non-negative integer");
     this.queues = Object.fromEntries(this.inputs.map((n) => [n, s.queues[n].map(([t, v]) => [t, v] as [number, Json])]));
     this.last = Object.fromEntries(this.inputs.map((n) => [n, s.last[n]]));
     this.unmatched = s.unmatched;
@@ -264,7 +268,7 @@ export class AsOfJoin implements Topology {
     for (const k of ["last_bar", "last_event"] as const)
       if (s[k] !== null && !finiteNumber(s[k])) throw new Error(`${k} must be a number or null`);
     if (!finiteNumber(s.decayed) || !finiteNumber(s.decayed_count)) throw new Error("decayed sums must be numbers");
-    if (!(finiteNumber(s.late) && Number.isInteger(s.late))) throw new Error("late must be an integer");
+    if (!exactInt(s.late) || s.late < 0) throw new Error("late must be a non-negative integer");
     this.pending = (s.pending as [number, number][]).map(([t, v]) => [t, v]);
     this.lastBar = s.last_bar as number | null;
     this.lastEvent = s.last_event as number | null;

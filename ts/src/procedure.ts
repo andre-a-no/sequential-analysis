@@ -5,7 +5,7 @@
 //
 // A procedure's state and output are kept in their JSON form -- the form a
 // checkpoint stores -- so encoding is the identity and decoding a check.
-import type { Json } from "./canonical.js";
+import { exactInt, type Json } from "./canonical.js";
 import type { InputContract, StatInput } from "./contracts.js";
 import { LifecycleError } from "./errors.js";
 import type { SplitMix64 } from "./rng.js";
@@ -76,11 +76,11 @@ function checkField(name: string, kind: string, v: Json): void {
   if (v === null && (optional || k === "decision" || k === "json")) return;
   const finite = (x: Json) => typeof x === "number" && Number.isFinite(x);
   const ok =
-    k === "count" ? finite(v) && Number.isInteger(v) && (v as number) >= 0
+    k === "count" ? exactInt(v) && v >= 0
     : k === "number" ? finite(v)
     : k === "string" ? typeof v === "string"
     : k === "decision" ? DECISIONS.includes(v as string)
-    : k === "counts" ? Array.isArray(v) && v.every((x) => finite(x) && Number.isInteger(x) && (x as number) >= 0)
+    : k === "counts" ? Array.isArray(v) && v.every((x) => exactInt(x) && x >= 0)
     : k === "numbers" ? Array.isArray(v) && v.every(finite)
     : true;
   if (!ok) throw new Error(`state field '${name}' must be ${k}, got ${JSON.stringify(v)}`);
