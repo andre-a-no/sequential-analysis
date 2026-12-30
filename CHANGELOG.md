@@ -13,7 +13,7 @@ separately (`sequential-analysis.checkpoint/2`, `.log/2`, `.history/2`,
 - The Python and TypeScript packages move together to 0.5.0. Checkpoint,
   log and history formats stay at 2. Two interval procedures now require
   a fresh run from the original observations. See the migration rules in
-  section 11 of [SPEC.md](SPEC.md) before resuming a saved experiment.
+  section 11 of [SPEC.md](https://github.com/andre-a-no/sequential-analysis/blob/25a346256116ed816e8a8241f677c12b1452a985/SPEC.md#11-procedures-and-conformance) before resuming a saved experiment.
 - A downstream requirement of `>=0.4,<0.5` excludes this build. Test the
   application and its storage layer together with the new procedures
   before moving their requirements to `>=0.5,<0.6`.
