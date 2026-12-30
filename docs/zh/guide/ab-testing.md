@@ -73,7 +73,7 @@ print(f"after {out.n} users: mean revenue {out.means[0]:.2f} (treatment) vs {out
 ```
 
 ```text
-after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.30, 1.30]
+after 20000 users: mean revenue 5.47 (treatment) vs 4.99, 95% confidence sequence for the difference [-0.40, 1.40]
 ```
 
 该区间同时在全部 20,000 次查看中成立，而不仅仅是在最后一次。这里它仍然包含 0：对于噪声如此大的指标，20,000 名用户不足以确认约 0.5 的提升，因此实验继续进行。
