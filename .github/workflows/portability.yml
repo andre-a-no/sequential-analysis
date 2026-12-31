@@ -1,0 +1,134 @@
+name: portability
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Check the current public PyPI wheel and export 0.4.0 checkpoints
+        run: |
+          python -m venv "$RUNNER_TEMP/public"
+          py="$RUNNER_TEMP/public/bin/python"
+          "$py" -m pip install --only-binary=:all: sequential-analysis
+          "$py" -I tools/smoke_test.py
+          "$py" -m pip install --only-binary=:all: sequential-analysis==0.4.0
+          "$py" -I tools/portable_checkpoint.py baseline
+      - name: Report public npm availability independently of the local tarball
+        run: |
+          code=$(curl -sS --max-time 30 --retry 2 -o registry.json -w '%{http_code}' https://registry.npmjs.org/sequential-analysis/latest)
+          case "$code" in
+            200) node -p "require('./registry.json').version" ;;
+            404) echo "::notice::No public npm distribution found. Testing the locally packed executor." ;;
+            *) echo "npm registry returned HTTP $code"; exit 1 ;;
+          esac
+      - name: Prepare the candidate wheel and frozen plans
+        run: |
+          python -m pip wheel --no-deps --wheel-dir bundle .
+          python -m pip install --no-index bundle/*.whl
+          python -m pip check
+          python -I tools/portable_checkpoint.py prepare
+      - name: Package TypeScript once for all runtimes
+        working-directory: ts
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm pack --ignore-scripts --pack-destination ../bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 3
+
+  transfer:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      # Pair runtimes for portability. The separate tests workflow covers full suites.
+      matrix:
+        include:
+          - {os: ubuntu-24.04,     python: "3.8",  node: "16"}
+          - {os: ubuntu-24.04,     python: "3.9",  node: "22"}
+          - {os: macos-15-intel,   python: "3.10", node: "22"}
+          - {os: ubuntu-24.04,     python: "3.11", node: "24"}
+          - {os: macos-15,         python: "3.12", node: "24"}
+          - {os: ubuntu-24.04-arm, python: "3.13", node: "22"}
+          - {os: windows-2025,     python: "3.14", node: "24"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: distribution
+          path: bundle
+      - name: Install only the two local distributions
+        shell: bash
+        run: |
+          python -m pip install --no-index bundle/*.whl
+          python -m pip check
+          mkdir consumer
+          cd consumer
+          echo '{"private":true}' > package.json
+          npm install --offline --no-audit --no-fund --ignore-scripts ../bundle/*.tgz
+          node --input-type=module -e "import { VERSION } from 'sequential-analysis'; console.log(process.version, process.arch, VERSION)"
+      - name: Resume on this host and cross the exact boundaries with Node
+        run: python -I tools/portable_checkpoint.py transfer
+      - name: Test the group plan API against the installed wheel
+        run: python -m unittest -v tests.test_group_plans
+      - uses: actions/upload-artifact@v4
+        with:
+          name: return-${{ matrix.python }}
+          path: returned.json
+          if-no-files-found: error
+          retention-days: 3
+
+  verify:
+    needs: transfer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v5
+        with:
+          name: distribution
+          path: bundle
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: return-*
+          path: replies
+      - name: Check every returned checkpoint on the original platform
+        run: |
+          python -m pip install --no-index bundle/*.whl
+          python -I tools/portable_checkpoint.py verify
